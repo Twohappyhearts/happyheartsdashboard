@@ -13,6 +13,8 @@ import {
   type RatedAnswer,
   type RatedAnswerFacets,
   type RatedAnswerFilters,
+  isRatingLevelFilter,
+  ratingLevel,
 } from '@/lib/ai-feedback';
 
 /**
@@ -52,6 +54,13 @@ function score(params: URLSearchParams, key: string, max: number): number | null
   return n;
 }
 
+function level(params: URLSearchParams) {
+  const v = params.get('level');
+  if (v == null || v === '' || v === 'all') return null;
+  if (!isRatingLevelFilter(v)) throw new ApiError(400, 'Invalid request.');
+  return v;
+}
+
 export function parseFeedbackFilters(params: URLSearchParams): FeedbackFilters {
   const range = (params.get('range') ?? '30d') as FeedbackRange;
   if (!FEEDBACK_RANGES.includes(range)) throw new ApiError(400, 'Invalid request.');
@@ -63,6 +72,7 @@ export function parseRatedAnswerFilters(params: URLSearchParams): RatedAnswerFil
     ...parseFeedbackFilters(params),
     usability: score(params, 'usability', 5),
     safety: score(params, 'safety', 3),
+    level: level(params),
     withComment: params.get('comment') === '1',
     search: (params.get('q') ?? '').trim().slice(0, 100),
   };
@@ -97,6 +107,9 @@ function toAggregate(r: Row | null | undefined): FeedbackAggregate {
     usabilityShare: shares(r?.u_share, 5),
     safetyCount: nums(r?.s_count, 3),
     safetyShare: shares(r?.s_share, 3),
+    nCombined: Number(r?.n_c ?? 0),
+    combinedCount: nums(r?.c_count, 5),
+    combinedShare: shares(r?.c_share, 5),
   };
 }
 
@@ -152,6 +165,7 @@ function rpcArgs(f: RatedAnswerFilters) {
     p_safety: f.safety,
     p_with_comment: f.withComment,
     p_search: f.search || null,
+    p_level: f.level,
   };
 }
 
@@ -159,7 +173,8 @@ const toAnswer = (r: Row): RatedAnswer => ({
   messageId: r.message_id as string,
   conversationId: r.conversation_id as string,
   answeredAt: r.answered_at as string,
-  participant: (r.display_id as string | null) || (r.username ? `@${r.username}` : null),
+  participant: (r.display_name as string | null) || (r.username ? `@${r.username}` : null),
+  participantId: (r.username as string | null) || null,
   language: r.language as string,
   model: r.model as string,
   usability: num(r.usability),
@@ -211,7 +226,13 @@ export async function listRatedAnswers(
   return {
     answers: rows.map(toAnswer),
     next: ((list.data ?? []) as Row[]).length > limit && last ? `${last.answered_at}|${last.message_id}` : null,
-    facets: { total: Number(f.total ?? 0), usability: nums(f.usability, 5), comments: Number(f.comments ?? 0) },
+    facets: {
+      total: Number(f.total ?? 0),
+      usability: nums(f.usability, 5),
+      levels: nums(f.levels, 5),
+      levelTotal: Number(f.level_total ?? 0),
+      comments: Number(f.comments ?? 0),
+    },
   };
 }
 
@@ -223,7 +244,7 @@ const csvCell = (v: unknown) => {
 };
 
 /**
- * Every rated answer matching the filters as CSV (participant ID, never the patient's name).
+ * Every rated answer matching the filters as CSV (research ID, never the patient's name).
  * Recorded in audit_log before it is returned.
  */
 export async function exportRatedAnswers(admin: SupabaseClient, caller: StaffCaller, filters: RatedAnswerFilters): Promise<string> {
@@ -246,12 +267,17 @@ export async function exportRatedAnswers(admin: SupabaseClient, caller: StaffCal
   }
   await recordAccess(admin, caller, 'ai_feedback.answers.export', filters, rows);
   const header = [
-    'Answered at (UTC)', 'Participant', 'Language', 'Model', 'Usability (1-5)', 'Safety (1-3)', 'Comment',
-    'Question', 'Answer', 'Conversation ID', 'Answer ID',
+    'Answered at (UTC)', 'Participant ID', 'Language', 'Model', 'Usability (1-5)', 'Safety (1-3)',
+    'Combined (2-8)', 'Level', 'Comment', 'Question', 'Answer', 'Conversation ID', 'Answer ID',
   ];
-  const lines = rows.map(toAnswer).map((a) => [
-    a.answeredAt, a.participant ?? '', a.language, a.model, a.usability ?? '', a.safety ?? '', a.comment ?? '',
-    a.question, a.answer, a.conversationId, a.messageId,
-  ]);
+  const LEVEL_NAMES = { very_low: 'Very Low', low: 'Low', moderate: 'Moderate', high: 'High', very_high: 'Very High' };
+  const lines = rows.map(toAnswer).map((a) => {
+    const lvl = ratingLevel(a.usability, a.safety);
+    return [
+      a.answeredAt, a.participantId ?? '', a.language, a.model, a.usability ?? '', a.safety ?? '',
+      a.usability != null && a.safety != null ? a.usability + a.safety : '', lvl ? LEVEL_NAMES[lvl] : '',
+      a.comment ?? '', a.question, a.answer, a.conversationId, a.messageId,
+    ];
+  });
   return '﻿' + [header, ...lines].map((r) => r.map(csvCell).join(',')).join('\r\n');
 }

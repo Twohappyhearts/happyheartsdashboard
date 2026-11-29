@@ -6,7 +6,11 @@ import Modal from '@/components/ui/Modal';
 import Icon from '@/components/ui/AppIcon';
 import Select from '@/components/ui/Select';
 import {
+  EMAIL_RE,
+  NAME_MAX,
+  USERNAME_RE,
   UsersError,
+  accountLabel,
   formatPhone,
   normalizePhone,
   passwordProblem,
@@ -15,6 +19,7 @@ import {
   updateUser,
   type AccountRole,
   type ManagedUser,
+  type UserChanges,
 } from '@/lib/users';
 import PasswordField, { inputClass } from './PasswordField';
 import ReenableConfirmModal from './ReenableConfirmModal';
@@ -31,7 +36,9 @@ interface Props {
 export default function EditUserModal({ user, callerId, callerIsAdmin, onClose, onSaved }: Props) {
   const { t } = useStaffT();
   const T = t.users.editForm;
-  const [displayId, setDisplayId] = useState('');
+  const [name, setName] = useState('');
+  const [email, setEmail] = useState('');
+  const [username, setUsername] = useState('');
   const [phone, setPhone] = useState('');
   const [role, setRole] = useState<AccountRole>('patient');
   const [enabled, setEnabled] = useState(true);
@@ -43,7 +50,9 @@ export default function EditUserModal({ user, callerId, callerIsAdmin, onClose, 
 
   useEffect(() => {
     if (!user) return;
-    setDisplayId(user.displayId);
+    setName(user.fullName);
+    setEmail(user.email);
+    setUsername(user.username);
     setPhone(formatPhone(user.phone));
     setRole(user.role);
     setEnabled(user.active);
@@ -55,14 +64,20 @@ export default function EditUserModal({ user, callerId, callerIsAdmin, onClose, 
   if (!user) return null;
 
   const isSelf = user.id === callerId;
-  // Careteam can manage patient accounts only (and edit their own display ID and phone);
+  // Careteam can manage patient accounts only (and edit their own display name and phone);
   // admins manage every account.
   const locked = !callerIsAdmin && user.role !== 'patient' && !isSelf;
   const roleDisabled = isSelf || locked;
+  // The research ID (username) belongs to patient accounts only.
+  const isPatient = role === 'patient';
+  const emailChanged = email.trim().toLowerCase() !== user.email.toLowerCase();
+  const usernameChanged = isPatient && username.trim() !== user.username;
 
   const pendingChanges = () => {
-    const changes: { role?: AccountRole; displayId?: string; isActive?: boolean; phone?: string } = {};
-    if (displayId.trim() !== user.displayId) changes.displayId = displayId.trim();
+    const changes: UserChanges = {};
+    if (name.trim() !== user.fullName) changes.name = name.trim();
+    if (emailChanged) changes.email = email.trim();
+    if (usernameChanged) changes.username = username.trim();
     if (normalizePhone(phone) !== user.phone) changes.phone = phone.trim();
     if (role !== user.role) changes.role = role;
     if (enabled !== user.active) changes.isActive = enabled;
@@ -71,9 +86,22 @@ export default function EditUserModal({ user, callerId, callerIsAdmin, onClose, 
   // Unsaved edits (or a typed new password): closing asks before discarding them.
   const dirty = Object.keys(pendingChanges()).length > 0 || newPassword !== '';
 
+  const usernameError = isPatient && (usernameChanged || !user.username)
+    ? !username.trim()
+      ? T.usernameRequired
+      : !USERNAME_RE.test(username.trim())
+        ? T.usernameInvalid
+        : null
+    : null;
+  const emailError = emailChanged && !EMAIL_RE.test(email.trim()) ? T.emailInvalid : null;
+
   const save = async (skipConfirm = false) => {
-    if (displayId.trim().length > 50) {
-      toast.error(T.displayIdTooLong);
+    if (name.trim().length > NAME_MAX) {
+      toast.error(T.nameTooLong);
+      return;
+    }
+    if (emailError || usernameError) {
+      toast.error(emailError ?? usernameError);
       return;
     }
     const phoneErr = phoneProblem(phone);
@@ -93,7 +121,7 @@ export default function EditUserModal({ user, callerId, callerIsAdmin, onClose, 
     setSaving(true);
     try {
       await updateUser(user.id, changes);
-      toast.success(T.updated(user.username));
+      toast.success(T.updated(accountLabel({ fullName: name.trim(), username: username.trim(), email: email.trim() })));
       setConfirmReenable(false);
       onSaved();
       onClose();
@@ -160,24 +188,51 @@ export default function EditUserModal({ user, callerId, callerIsAdmin, onClose, 
             <input value={user.id} readOnly className="w-full px-3 py-2 border border-border rounded-lg text-[12px] font-mono text-muted-foreground bg-muted/50 cursor-not-allowed" />
           </div>
           <div>
-            <label className="block text-[13px] font-500 text-foreground mb-1">{T.username}</label>
-            <input value={user.username} readOnly className="w-full px-3 py-2 border border-border rounded-lg text-[13px] font-mono text-muted-foreground bg-muted/50 cursor-not-allowed" />
-            <p className="text-[11px] text-muted-foreground mt-1">{T.usernameLocked}</p>
+            <label htmlFor="eu-name" className="block text-[13px] font-500 text-foreground mb-1">{T.name}</label>
+            <input
+              id="eu-name"
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              maxLength={NAME_MAX}
+              disabled={locked}
+              placeholder={T.namePlaceholder}
+              className={`${inputClass} disabled:opacity-60`}
+            />
           </div>
-          <div className="grid grid-cols-2 gap-3">
+          <div>
+            <label htmlFor="eu-email" className="block text-[13px] font-500 text-foreground mb-1">{T.email}</label>
+            <input
+              id="eu-email"
+              type="email"
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+              maxLength={254}
+              autoComplete="off"
+              disabled={locked || isSelf}
+              className={`${inputClass} disabled:opacity-60`}
+            />
+            {emailError && <p className="text-[11px] text-danger mt-1">{emailError}</p>}
+          </div>
+          {isPatient && (
             <div>
-              <label htmlFor="eu-display" className="block text-[13px] font-500 text-foreground mb-1">{T.displayId}</label>
+              <label htmlFor="eu-username" className="block text-[13px] font-500 text-foreground mb-1">
+                {T.username} <span className="text-danger">*</span>
+              </label>
               <input
-                id="eu-display"
-                value={displayId}
-                onChange={(e) => setDisplayId(e.target.value)}
-                maxLength={50}
+                id="eu-username"
+                value={username}
+                onChange={(e) => setUsername(e.target.value)}
+                maxLength={20}
+                autoComplete="off"
                 disabled={locked}
-                placeholder={T.displayIdPlaceholder}
-                className={`${inputClass} disabled:opacity-60`}
+                placeholder={T.usernamePlaceholder}
+                className={`${inputClass} font-mono disabled:opacity-60`}
               />
+              {usernameError && <p className="text-[11px] text-danger mt-1">{usernameError}</p>}
             </div>
-            <div>
+          )}
+          <div className="grid grid-cols-2 gap-3">
+            <div className="col-span-2">
               <label htmlFor="eu-role" className="block text-[13px] font-500 text-foreground mb-1">{T.role}</label>
               <Select
                 id="eu-role"
@@ -268,7 +323,7 @@ export default function EditUserModal({ user, callerId, callerIsAdmin, onClose, 
       </Modal>
       <ReenableConfirmModal
         open={confirmReenable}
-        username={user.username}
+        label={accountLabel(user)}
         busy={saving}
         onCancel={() => setConfirmReenable(false)}
         onConfirm={() => save(true)}

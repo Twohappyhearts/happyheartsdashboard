@@ -8,6 +8,7 @@ import {
   requireStaffCaller,
   type AccountRole,
 } from '@/lib/server/staff-auth';
+import { revokeInvitations } from '@/lib/server/invitations';
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -45,6 +46,8 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
       .update({ must_change_password: true })
       .eq('user_id', id);
     if (flagErr) throw flagErr;
+    // A temporary password replaces any invitation link still open.
+    await revokeInvitations(admin, id).catch((e) => console.error('[admin api] could not revoke invitations', e));
     return NextResponse.json({ ok: true });
   } catch (e) {
     return staffJsonError(e);

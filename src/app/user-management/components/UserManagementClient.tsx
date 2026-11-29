@@ -12,7 +12,16 @@ import { toast } from 'sonner';
 import { createClient } from '@/lib/supabase/client';
 import { displayName, initials, useAuth } from '@/contexts/AuthContext';
 import { openConversationForPatient } from '@/lib/chat';
-import { UsersError, formatPhone, listUsers, updateUser, type AccountRole, type ManagedUser } from '@/lib/users';
+import {
+  UsersError,
+  accountLabel,
+  formatPhone,
+  listUsers,
+  resendInvitation,
+  updateUser,
+  type AccountRole,
+  type ManagedUser,
+} from '@/lib/users';
 import { useStaffT } from '@/lib/i18n/staff/context';
 import AddUserModal from './AddUserModal';
 import EditUserModal from './EditUserModal';
@@ -21,7 +30,7 @@ import ReenableConfirmModal from './ReenableConfirmModal';
 
 type StatusFilter = 'all' | 'active' | 'disabled';
 type RoleFilter = 'all' | AccountRole;
-type SortKey = 'name' | 'username' | 'displayId' | 'role' | 'createdAt' | 'lastActiveAt' | 'lessonsOpened' | 'alertsSent' | 'active';
+type SortKey = 'name' | 'username' | 'role' | 'createdAt' | 'lastActiveAt' | 'lessonsOpened' | 'alertsSent' | 'active';
 
 const PAGE_SIZE = 20;
 
@@ -48,7 +57,7 @@ function fmtDate(iso: string | null, locale: string): string {
   return d.toLocaleDateString(locale, { month: 'short', day: 'numeric', year: 'numeric' });
 }
 
-const nameOf = (u: ManagedUser) => displayName({ fullName: u.fullName, username: u.username });
+const nameOf = (u: ManagedUser) => displayName({ fullName: u.fullName, username: u.username, email: u.email });
 
 export default function UserManagementClient() {
   const router = useRouter();
@@ -99,7 +108,6 @@ export default function UserManagementClient() {
       switch (sortKey) {
         case 'name': return nameOf(u).toLowerCase();
         case 'username': return u.username.toLowerCase();
-        case 'displayId': return u.displayId.toLowerCase();
         case 'role': return u.role;
         case 'createdAt': return u.createdAt;
         case 'lastActiveAt': return u.lastActiveAt ?? '';
@@ -114,7 +122,6 @@ export default function UserManagementClient() {
           !q ||
           u.username.toLowerCase().includes(q) ||
           u.id.toLowerCase().includes(q) ||
-          u.displayId.toLowerCase().includes(q) ||
           u.fullName.toLowerCase().includes(q) ||
           u.email.toLowerCase().includes(q) ||
           u.phone.replace(/[^0-9]/g, '').includes(q.replace(/[^0-9]/g, '') || '\u0000');
@@ -145,12 +152,29 @@ export default function UserManagementClient() {
   // Careteam accounts manage patient accounts only; admins manage every account but their own status.
   const canManage = (u: ManagedUser) => u.id !== profile?.id && (callerIsAdmin || u.role === 'patient');
   const whyNotManage = (u: ManagedUser) => (u.id === profile?.id ? T.cantDisableSelf : T.adminOnly);
+  // An invitation (a link to set a password) can go to an active account that has not signed in yet.
+  const canInvite = (u: ManagedUser) => canManage(u) && u.active && !u.lastSignInAt;
+  const showInvitation = (u: ManagedUser) =>
+    !!u.invitationStatus && u.invitationStatus !== 'accepted' && !u.lastSignInAt && u.active;
+
+  const sendInvitation = async (u: ManagedUser) => {
+    setBusyId(u.id);
+    try {
+      await resendInvitation(u.id);
+      toast.success(T.invitationSent(accountLabel(u)));
+      await load();
+    } catch (e) {
+      toast.error(e instanceof UsersError ? e.message : T.invitationFailedToast);
+    } finally {
+      setBusyId(null);
+    }
+  };
 
   const setActive = async (u: ManagedUser, active: boolean) => {
     setBusyId(u.id);
     try {
       await updateUser(u.id, { isActive: active });
-      toast.success(active ? T.reenabled(u.username) : T.disabledToast(u.username));
+      toast.success(active ? T.reenabled(accountLabel(u)) : T.disabledToast(accountLabel(u)));
       setReenableTarget(null);
       await load();
     } catch (e) {
@@ -290,7 +314,7 @@ export default function UserManagementClient() {
           <table className="w-full min-w-[1080px]">
             <thead>
               <tr className="border-b border-border bg-muted/40">
-                {(['name', 'username', 'displayId', 'role', 'createdAt', 'lastActiveAt', 'lessonsOpened', 'alertsSent', 'active'] as SortKey[])
+                {(['name', 'username', 'role', 'createdAt', 'lastActiveAt', 'lessonsOpened', 'alertsSent', 'active'] as SortKey[])
                   .map((key) => ({ key, label: T.columns[key] }))
                   .map(col => (
                   <th
@@ -351,9 +375,12 @@ export default function UserManagementClient() {
                       </div>
                     </td>
                     <td className="px-4 py-3">
-                      <code className="text-[12px] font-mono text-muted-foreground bg-muted px-2 py-0.5 rounded">{user.username}</code>
+                      {user.username ? (
+                        <code className="text-[12px] font-mono text-muted-foreground bg-muted px-2 py-0.5 rounded">{user.username}</code>
+                      ) : (
+                        <span className="text-[12px] text-muted-foreground">—</span>
+                      )}
                     </td>
-                    <td className="px-4 py-3 text-[12px] font-mono text-muted-foreground">{user.displayId || '—'}</td>
                     <td className="px-4 py-3"><RolePill role={user.role} /></td>
                     <td className="px-4 py-3 text-[12px] text-muted-foreground tabular-nums">{date(user.createdAt)}</td>
                     <td className="px-4 py-3 text-[12px] text-muted-foreground tabular-nums">{date(user.lastActiveAt)}</td>
@@ -364,6 +391,14 @@ export default function UserManagementClient() {
                         <Badge variant={user.active ? 'active' : 'suspended'} label={user.active ? T.active : T.disabled} />
                         {user.mustChangePassword && user.active && (
                           <span className="text-[10px] text-muted-foreground" title={T.tempPasswordHint}>{T.tempPassword}</span>
+                        )}
+                        {showInvitation(user) && user.invitationStatus && (
+                          <span
+                            className={`text-[10px] ${user.invitationStatus === 'failed' || user.invitationStatus === 'expired' ? 'text-danger' : 'text-muted-foreground'}`}
+                            title={user.invitationAt ? date(user.invitationAt) : undefined}
+                          >
+                            {T.invitation[user.invitationStatus]}
+                          </span>
                         )}
                       </div>
                     </td>
@@ -460,7 +495,13 @@ export default function UserManagementClient() {
         open={!!selectedPatient}
         onClose={() => setSelectedId(null)}
         title={T.profileTitle}
-        subtitle={selectedPatient ? `${T.roles[selectedPatient.role]} · @${selectedPatient.username}` : ''}
+        subtitle={
+          selectedPatient
+            ? selectedPatient.username
+              ? `${T.roles[selectedPatient.role]} · @${selectedPatient.username}`
+              : T.roles[selectedPatient.role]
+            : ''
+        }
         width="md"
       >
         {selectedPatient && (
@@ -472,7 +513,9 @@ export default function UserManagementClient() {
               </div>
               <div className="min-w-0">
                 <h3 className="text-[16px] font-600 text-foreground truncate">{nameOf(selectedPatient)}</h3>
-                <p className="text-[12px] font-mono text-muted-foreground">@{selectedPatient.username}</p>
+                {selectedPatient.username && (
+                  <p className="text-[12px] font-mono text-muted-foreground">@{selectedPatient.username}</p>
+                )}
                 <p className="text-[12px] text-muted-foreground truncate">{selectedPatient.email || '—'}</p>
               </div>
             </div>
@@ -502,6 +545,16 @@ export default function UserManagementClient() {
                     </button>
                   )
                 )}
+                {canInvite(selectedPatient) && (
+                  <button
+                    onClick={() => void sendInvitation(selectedPatient)}
+                    disabled={busyId === selectedPatient.id}
+                    className="flex items-center gap-1 px-3 py-1 bg-primary/10 text-primary rounded-lg text-[12px] font-600 hover:bg-primary/20 transition-colors duration-150 disabled:opacity-50"
+                  >
+                    <Icon name="EnvelopeIcon" size={12} variant="outline" />
+                    {selectedPatient.invitationStatus ? T.resendInvitation : T.sendInvitation}
+                  </button>
+                )}
                 <button
                   onClick={() => setEditing(selectedPatient)}
                   className="px-3 py-1 bg-muted text-foreground rounded-lg text-[12px] font-600 hover:bg-muted/70 transition-colors duration-150"
@@ -515,12 +568,19 @@ export default function UserManagementClient() {
               {selectedPatient.mustChangePassword && (
                 <p className="text-[11px] text-muted-foreground mt-2">{T.hasTempPassword}</p>
               )}
+              {showInvitation(selectedPatient) && selectedPatient.invitationStatus && (
+                <p
+                  className={`text-[11px] mt-2 ${selectedPatient.invitationStatus === 'failed' || selectedPatient.invitationStatus === 'expired' ? 'text-danger' : 'text-muted-foreground'}`}
+                >
+                  {T.invitation[selectedPatient.invitationStatus]}
+                  {selectedPatient.invitationAt ? ` · ${date(selectedPatient.invitationAt)}` : ''}
+                </p>
+              )}
             </div>
 
             {/* Key details */}
             <div className="grid grid-cols-2 gap-3">
               {[
-                { label: T.details.displayId, value: selectedPatient.displayId || '—' },
                 { label: T.details.phone, value: formatPhone(selectedPatient.phone) || '—' },
                 { label: T.details.joined, value: date(selectedPatient.createdAt) },
                 { label: T.details.lastSignIn, value: date(selectedPatient.lastSignInAt) },
@@ -594,7 +654,7 @@ export default function UserManagementClient() {
       <BroadcastModal open={broadcastOpen} users={users} onClose={() => setBroadcastOpen(false)} onSent={load} />
       <ReenableConfirmModal
         open={!!reenableTarget}
-        username={reenableTarget?.username ?? ''}
+        label={reenableTarget ? accountLabel(reenableTarget) : ''}
         busy={busyId === reenableTarget?.id}
         onCancel={() => setReenableTarget(null)}
         onConfirm={() => reenableTarget && setActive(reenableTarget, true)}

@@ -1,6 +1,7 @@
 import React from 'react';
 import AppLayout from '@/components/AppLayout';
 import SettingsClient from './components/SettingsClient';
+import NotificationSettings from './components/NotificationSettings';
 import { getStaffText } from '@/lib/i18n/staff/server';
 
 /** Study-wide settings staff can change (public.app_settings). */
@@ -14,6 +15,7 @@ export default async function SettingsPage() {
           <p className="text-[13px] text-muted-foreground mt-0.5">{T.pageSubtitle}</p>
         </div>
         <SettingsClient />
+        <NotificationSettings />
       </div>
     </AppLayout>
   );

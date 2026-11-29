@@ -10,11 +10,14 @@ import { Skeleton } from '@/components/ui/LoadingSkeleton';
 import {
   FEEDBACK_RANGES,
   FeedbackError,
+  LEVEL_RANGES,
+  RATING_LEVELS,
   exportRatedAnswers,
   feedbackQuery,
   getFeedbackStats,
   listRatedAnswers,
   plainPreview,
+  ratingLevel,
   readFeedbackQuery,
   type RatedAnswer,
   type RatedAnswerFacets,
@@ -40,6 +43,7 @@ function AnswerCard({ a, T, when, language }: { a: RatedAnswer; T: FeedbackText;
         : a.safety === 1
           ? { label: T.unsafe, cls: 'bg-danger/10 text-danger' }
           : null;
+  const level = ratingLevel(a.usability, a.safety);
   return (
     <article className={`${CARD} px-5 py-4`}>
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -59,6 +63,19 @@ function AnswerCard({ a, T, when, language }: { a: RatedAnswer; T: FeedbackText;
             </span>
           )}
           {safety && <span className={`px-2 py-0.5 rounded-md text-[12px] font-600 ${safety.cls}`}>{safety.label}</span>}
+          {level && (
+            <span
+              className={`px-2 py-0.5 rounded-md text-[12px] font-600 ${
+                level === 'very_low' || level === 'low'
+                  ? 'bg-danger/10 text-danger'
+                  : level === 'moderate'
+                    ? 'bg-muted text-foreground'
+                    : 'bg-success/10 text-success'
+              }`}
+            >
+              {T.levels[level]} · {(a.usability ?? 0) + (a.safety ?? 0)}/8
+            </span>
+          )}
           <Link
             href={`/ai-conversations?c=${encodeURIComponent(a.conversationId)}&m=${encodeURIComponent(a.messageId)}`}
             target="_blank"
@@ -318,6 +335,23 @@ export default function RatedAnswersClient() {
         {[1, 2, 3, 4, 5].map((score) =>
           chip(T.answers.chipScore(score, facets?.usability[score - 1] ?? 0), filters.usability === score, () =>
             setParams({ usability: String(score) }),
+          ),
+        )}
+      </div>
+
+      <div className="flex flex-wrap items-center gap-2 -mt-1">
+        <span className="text-[12.5px] font-600 text-muted-foreground mr-1">{T.combined}</span>
+        {chip(T.answers.chipAll(facets?.levelTotal ?? 0), filters.level == null, () => setParams({ level: null }))}
+        {chip(
+          T.answers.chipLevel(T.lowOrVeryLowShort, (facets?.levels[0] ?? 0) + (facets?.levels[1] ?? 0)),
+          filters.level === 'alert',
+          () => setParams({ level: 'alert' }),
+        )}
+        {RATING_LEVELS.map((lvl, i) =>
+          chip(
+            T.answers.chipLevel(`${T.levels[lvl]} ${LEVEL_RANGES[lvl]}`, facets?.levels[i] ?? 0),
+            filters.level === lvl,
+            () => setParams({ level: lvl }),
           ),
         )}
       </div>

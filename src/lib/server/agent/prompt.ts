@@ -6,6 +6,7 @@ import {
   NO_INFORMATION_REPLY,
 } from '@/lib/agent-fixed-replies';
 import type { Language } from '@/lib/languages';
+import { dataSection, STAFF_ROUTING } from './data/prompt';
 import type { Conversation } from './store';
 
 /**
@@ -204,6 +205,11 @@ const careteam = [
 
 export interface InstructionOptions {
   canSearchWeb?: boolean;
+  /**
+   * Research team (Careteam/Admin) only: the study data the assistant can query, as a table list
+   * (data/schema.ts). Adds data/prompt.ts to the instructions; patients never get it.
+   */
+  data?: { schemaText: string };
 }
 
 export function buildInstructions(
@@ -214,11 +220,13 @@ export function buildInstructions(
   const lines = [
     ...CONTEXT.map((l) => (l === ROLE_MARKER ? role(web) : l)),
     '',
+    ...(opts.data ? [...STAFF_ROUTING, ''] : []),
     ...decisionRules(web),
     '',
     ...style(web),
   ];
   lines.push('', ...careteam);
+  if (opts.data) lines.push('', ...dataSection(opts.data.schemaText));
   lines.push('', `Today is ${new Date().toISOString().slice(0, 10)}.`);
 
   if (conversation.summary?.trim()) {

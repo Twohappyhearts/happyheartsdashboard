@@ -3,7 +3,9 @@ import { NextResponse, type NextRequest } from 'next/server';
 import { isSupabaseConfigured, supabasePublishableKey, supabaseUrl } from './config';
 import { isStaffLang, STAFF_LANG_COOKIE, staffTextFor } from '@/lib/i18n/staff';
 
-const PUBLIC_PATHS = ['/sign-up-login'];
+const PUBLIC_PATHS = ['/sign-up-login', '/invite'];
+// Called by people who are not signed in yet (the invitation page); they check the link token themselves.
+const PUBLIC_API = ['/api/invitations/'];
 
 /**
  * Refreshes the Supabase auth session cookie on each request and sends
@@ -34,14 +36,15 @@ export async function updateSession(request: NextRequest) {
   const signedIn = !!data?.claims?.sub;
 
   const path = request.nextUrl.pathname;
-  const isPublic = PUBLIC_PATHS.some((p) => path === p || path.startsWith(`${p}/`));
+  const isPublic =
+    PUBLIC_PATHS.some((p) => path === p || path.startsWith(`${p}/`)) || PUBLIC_API.some((p) => path.startsWith(p));
 
   // The mobile app calls the agent API with a Bearer token instead of the cookie;
   // those routes verify the token themselves (src/lib/server/agent/auth.ts).
   const hasBearer = /^Bearer\s+\S+$/i.test(request.headers.get('authorization') ?? '');
   if (!signedIn && hasBearer && path.startsWith('/api/agent/')) return response;
 
-  if (!signedIn && path.startsWith('/api/')) {
+  if (!signedIn && path.startsWith('/api/') && !isPublic) {
     // API callers get JSON, not a redirect to the sign-in page (in the dashboard language).
     const lang = request.cookies.get(STAFF_LANG_COOKIE)?.value;
     const message = staffTextFor(isStaffLang(lang) ? lang : 'en').serverMessages.signInAgain;

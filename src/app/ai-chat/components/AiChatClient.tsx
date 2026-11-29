@@ -24,6 +24,7 @@ export default function AiChatClient() {
   const searchParams = useSearchParams();
   const urlId = searchParams.get('c');
   const T = useStaffT().t.aiChat;
+  const base = '/ai-chat';
   const conversationTitle = (c: Pick<AgentConversation, 'title'>) => c.title?.trim() || T.newConversation;
 
   const [conversations, setConversations] = useState<AgentConversation[]>([]);
@@ -95,18 +96,18 @@ export default function AiChatClient() {
 
   const select = (id: string) => {
     createdId.current = null;
-    router.push(`/ai-chat?c=${encodeURIComponent(id)}`);
+    router.push(`${base}?c=${encodeURIComponent(id)}`);
   };
 
   const newChat = () => {
     createdId.current = null;
     setThread({ key: `new-${Date.now()}`, conversationId: null, messages: [] });
-    router.push('/ai-chat');
+    router.push(base);
   };
 
   const onCreated = (id: string) => {
     createdId.current = id;
-    router.replace(`/ai-chat?c=${encodeURIComponent(id)}`);
+    router.replace(`${base}?c=${encodeURIComponent(id)}`);
     void loadList(true);
   };
 

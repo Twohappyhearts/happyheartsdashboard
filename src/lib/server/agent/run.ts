@@ -7,14 +7,18 @@ import {
   createUIMessageStreamResponse,
   isStepCount,
   streamText,
+  type ToolSet,
   type UIMessage,
   type UIMessageChunk,
 } from 'ai';
+import { CHART_TOOL, QUERY_TOOL } from '@/lib/agent-data';
 import { ApiError } from '@/lib/server/staff-auth';
 import { applyApprovals, type ApprovalAnswer } from './approval';
 import type { AgentCaller } from './auth';
 import { agentConfig, type AgentConfig } from './config';
 import { buildContext, summarize } from './context';
+import { loadDataSchema } from './data/schema';
+import { createDataTools, MAX_CHARTS_PER_TURN, MAX_QUERIES_PER_TURN } from './data/tools';
 import { chatModel, thinkingOptions } from './model';
 import {
   claimApprovalMessage,
@@ -60,10 +64,9 @@ const lastUserId = (messages: UIMessage[]) => [...messages].reverse().find((m) =
 export async function runAgentTurn(caller: AgentCaller, req: AgentRequest): Promise<Response> {
   // The sites web search may use are the ones staff set in the dashboard (Trusted Websites).
   const cfg = await withWebDomains(agentConfig(), caller.admin);
-  const searchWeb = createWebSearch(cfg);
-  const tools = createAgentTools(caller, { searchWeb, webSites: cfg.webSearch?.domains });
-  const opts: InstructionOptions = { canSearchWeb: searchWeb != null };
   const { admin } = caller;
+  /** The assistant this conversation talks to (set once the conversation is known). */
+  let setup: AssistantSetup;
 
   let conversation: Conversation;
   let durationBefore = 0;
@@ -82,6 +85,7 @@ export async function runAgentTurn(caller: AgentCaller, req: AgentRequest): Prom
       // Starts now and runs alongside the reply; sent to the client at the end of the stream.
       titlePromise = generateConversationTitle(admin, conversation, req.text, cfg);
     }
+    setup = await assistantFor(caller, cfg, conversation.id);
     // A new message instead of an answer: the old approval request lapses.
     await expirePendingApprovals(admin, conversation);
     const parentId = await parentForNewMessage(admin, conversation, req.editOf);
@@ -95,6 +99,7 @@ export async function runAgentTurn(caller: AgentCaller, req: AgentRequest): Prom
   } else {
     const before = await loadState(admin, caller.userId, req.conversationId);
     conversation = before.conversation;
+    setup = await assistantFor(caller, cfg, conversation.id);
     const { target, message, stillPending } = applyApprovals(before.recent, req.approvals);
     const claimed = await claimApprovalMessage(admin, conversation, target.message.id, message.parts, stillPending);
     if (!claimed) throw new ApiError(409, 'This request was already answered.');
@@ -105,12 +110,14 @@ export async function runAgentTurn(caller: AgentCaller, req: AgentRequest): Prom
     durationBefore = target.durationMs ?? 0;
   }
 
+  const { tools, opts, caps, maxSteps } = setup;
+
   // ---- 3
   let state = await loadState(admin, caller.userId, conversation.id);
   let built = buildContext(state, cfg, opts);
   if (built.needsSummary) {
     try {
-      if (await summarize(admin, state, cfg)) {
+      if (await summarize(admin, state, cfg, opts.data != null)) {
         state = await loadState(admin, caller.userId, conversation.id);
         built = buildContext(state, cfg, opts);
       }
@@ -135,14 +142,12 @@ export async function runAgentTurn(caller: AgentCaller, req: AgentRequest): Prom
     tools,
     toolApproval: ({ toolCall }) => (needsApproval.has(toolCall.toolName) ? 'user-approval' : undefined),
     experimental_toolApprovalSecret: cfg.toolApprovalSecret,
-    stopWhen: isStepCount(cfg.maxSteps),
+    stopWhen: isStepCount(maxSteps),
     providerOptions: thinkingOptions(cfg, cfg.thinking),
-    // After the cap for a search tool the model must answer with what it has.
+    // After its cap per turn a tool is no longer offered: the model answers with what it has.
     prepareStep: ({ steps }) => {
       const count = (name: string) => steps.reduce((n, st) => n + st.toolCalls.filter((c) => c.toolName === name).length, 0);
-      const spent = new Set<string>();
-      if (count(SEARCH_TOOL) >= MAX_SEARCHES_PER_TURN) spent.add(SEARCH_TOOL);
-      if (count(WEB_TOOL) >= MAX_WEB_SEARCHES_PER_TURN) spent.add(WEB_TOOL);
+      const spent = new Set(toolNames.filter((n) => caps[n] != null && count(n) >= caps[n]));
       return spent.size ? { activeTools: toolNames.filter((n) => !spent.has(n)) } : {};
     },
     onStepEnd: (step) => {
@@ -262,6 +267,46 @@ function streamError(e: unknown) {
   return 'The assistant ran into a problem. Please try again.';
 }
 
+/** Research team: room for searches, a look at the values, a query, a retry or two and a chart. */
+const STAFF_MAX_STEPS = 12;
+
+interface AssistantSetup {
+  tools: ToolSet;
+  opts: InstructionOptions;
+  /** Most calls per turn, by tool. */
+  caps: Record<string, number>;
+  maxSteps: number;
+}
+
+/**
+ * One assistant for everyone. Patients get the education tools only. The research team
+ * (Careteam/Admin) gets the same assistant plus the study data: queryData and makeChart, and
+ * instructions that say which questions go where (data/prompt.ts).
+ */
+async function assistantFor(caller: AgentCaller, cfg: AgentConfig, conversationId: string): Promise<AssistantSetup> {
+  const searchWeb = createWebSearch(cfg);
+  const education: AssistantSetup = {
+    tools: createAgentTools(caller, { searchWeb, webSites: cfg.webSearch?.domains }),
+    opts: { canSearchWeb: searchWeb != null },
+    caps: { [SEARCH_TOOL]: MAX_SEARCHES_PER_TURN, [WEB_TOOL]: MAX_WEB_SEARCHES_PER_TURN },
+    maxSteps: cfg.maxSteps,
+  };
+  if (caller.role === 'patient') return education;
+  try {
+    const schema = await loadDataSchema(caller.userClient);
+    return {
+      tools: { ...education.tools, ...createDataTools(caller, { conversationId, schema }) },
+      opts: { ...education.opts, data: { schemaText: schema.text } },
+      caps: { ...education.caps, [QUERY_TOOL]: MAX_QUERIES_PER_TURN, [CHART_TOOL]: MAX_CHARTS_PER_TURN },
+      maxSteps: Math.max(cfg.maxSteps, STAFF_MAX_STEPS),
+    };
+  } catch (e) {
+    // The chat still works without the study data.
+    console.error('[agent] could not load the data schema; answering without study data', e);
+    return education;
+  }
+}
+
 /** After a turn, summarize now so the next request does not pay for it. */
 async function compressAfterTurn(
   caller: AgentCaller,
@@ -271,7 +316,7 @@ async function compressAfterTurn(
 ) {
   try {
     const state: AgentState = await loadState(caller.admin, caller.userId, conversationId);
-    if (buildContext(state, cfg, opts).needsSummary) await summarize(caller.admin, state, cfg);
+    if (buildContext(state, cfg, opts).needsSummary) await summarize(caller.admin, state, cfg, opts.data != null);
   } catch (e) {
     console.warn('[agent] background summary failed', e);
   }

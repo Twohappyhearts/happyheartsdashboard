@@ -38,6 +38,10 @@ interface Props {
   onLoadOlder: (conversationId: string) => void;
   onReload: (conversationId: string) => void;
   onNewChat: () => void;
+  /** Rename the conversation (empty: back to the start of its first message). */
+  onRename: (conversationId: string, title: string) => Promise<boolean>;
+  /** The patient's most recent open conversation, or a new one (for a deleted conversation). */
+  onMessagePatient: (patientId: string) => void;
 }
 
 export default function ChatThread({
@@ -60,6 +64,8 @@ export default function ChatThread({
   onLoadOlder,
   onReload,
   onNewChat,
+  onRename,
+  onMessagePatient,
 }: Props) {
   const { t, locale } = useStaffT();
   const T = t.messages;
@@ -70,6 +76,7 @@ export default function ChatThread({
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const [editing, setEditing] = useState<{ id: string; text: string; saving: boolean } | null>(null);
   const [dialog, setDialog] = useState<MessageDialog | null>(null);
+  const [renaming, setRenaming] = useState<{ text: string; saving: boolean } | null>(null);
   // The edit window closes while the page is open: re-check every 30 s.
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
@@ -120,6 +127,20 @@ export default function ChatThread({
   }
 
   const name = conversation ? patientName(conversation.patient) : T.loading;
+  const deleted = !!conversation?.deletedAt;
+
+  const saveRename = async () => {
+    if (!renaming || renaming.saving) return;
+    const text = renaming.text.trim();
+    if (text.length > 80) return;
+    if (text === (conversation?.customTitle ? conversation.title : '')) {
+      setRenaming(null);
+      return;
+    }
+    setRenaming({ ...renaming, saving: true });
+    const ok = await onRename(conversationId, text);
+    setRenaming((r) => (r ? (ok ? null : { ...r, saving: false }) : r));
+  };
   const tooLong = draft.trim().length > MAX_MESSAGE_LENGTH;
   const canSend = draft.trim().length > 0 && !tooLong;
 
@@ -189,13 +210,64 @@ export default function ChatThread({
         <div className="w-9 h-9 rounded-full gradient-primary flex items-center justify-center text-primary-foreground text-[12px] font-700">
           {initials(name)}
         </div>
-        <div className="min-w-0">
-          <p className="text-[14px] font-600 text-foreground truncate">{name}</p>
-          {conversation?.patient.username && (
-            <p className="text-[11px] font-mono text-muted-foreground truncate">@{conversation.patient.username}</p>
+        <div className="min-w-0 flex-1">
+          <p className="text-[14px] font-600 text-foreground truncate">
+            {name}
+            {conversation?.patient.username && (
+              <span className="ml-2 text-[11px] font-mono font-400 text-muted-foreground">@{conversation.patient.username}</span>
+            )}
+          </p>
+          {renaming ? (
+            <div className="flex items-center gap-1.5 mt-0.5 min-w-0">
+              <input
+                autoFocus
+                value={renaming.text}
+                maxLength={80}
+                onChange={(e) => setRenaming({ ...renaming, text: e.target.value })}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && !e.nativeEvent.isComposing) void saveRename();
+                  if (e.key === 'Escape') setRenaming(null);
+                }}
+                placeholder={T.renamePlaceholder}
+                className="h-7 min-w-0 flex-1 max-w-64 px-2 border border-border rounded-md text-[12.5px] text-foreground bg-background focus:outline-none focus:ring-2 focus:ring-ring"
+              />
+              <button
+                onClick={() => void saveRename()}
+                disabled={renaming.saving}
+                className="shrink-0 h-7 px-2.5 bg-primary text-primary-foreground rounded-md text-[12px] font-600 disabled:opacity-50"
+              >
+                {t.common.save}
+              </button>
+              <button
+                onClick={() => setRenaming(null)}
+                disabled={renaming.saving}
+                className="shrink-0 h-7 px-2 rounded-md text-[12px] font-600 text-muted-foreground hover:bg-muted"
+              >
+                {t.common.cancel}
+              </button>
+            </div>
+          ) : (
+            <div className="flex items-center gap-1.5 min-w-0">
+              <p className="text-[12px] text-muted-foreground truncate">{conversation?.title || T.newConversation}</p>
+              {deleted && (
+                <span className="shrink-0 px-1.5 py-px rounded bg-muted text-[10.5px] font-600 text-muted-foreground">
+                  {T.deletedBadge}
+                </span>
+              )}
+              {conversation && (
+                <button
+                  onClick={() => setRenaming({ text: conversation.customTitle ? conversation.title : '', saving: false })}
+                  title={T.rename}
+                  aria-label={T.rename}
+                  className="shrink-0 p-1 rounded text-muted-foreground hover:text-foreground hover:bg-muted"
+                >
+                  <Icon name="PencilIcon" size={12} variant="outline" />
+                </button>
+              )}
+            </div>
           )}
         </div>
-        <div className="ml-auto flex items-center gap-1.5 text-[11px] text-muted-foreground">
+        <div className="ml-auto shrink-0 flex items-center gap-1.5 text-[11px] text-muted-foreground">
           <span className={`w-1.5 h-1.5 rounded-full ${connected ? 'bg-success' : 'bg-warning'}`} />
           {connected ? T.live : T.reconnecting}
         </div>
@@ -361,7 +433,19 @@ export default function ChatThread({
         />
       )}
 
-      {/* Composer */}
+      {/* Composer (a conversation the patient deleted is read-only) */}
+      {deleted && conversation ? (
+        <div className="shrink-0 border-t border-border bg-muted/40 px-4 py-3 flex items-center gap-3">
+          <Icon name="ArchiveBoxXMarkIcon" size={16} variant="outline" className="shrink-0 text-muted-foreground" />
+          <p className="flex-1 text-[12.5px] text-muted-foreground">{T.deletedNotice}</p>
+          <button
+            onClick={() => onMessagePatient(conversation.patient.id)}
+            className="shrink-0 px-3 py-2 bg-primary text-primary-foreground rounded-lg text-[12.5px] font-600 hover:opacity-90"
+          >
+            {T.messagePatient}
+          </button>
+        </div>
+      ) : (
       <div className="shrink-0 border-t border-border bg-card px-4 py-3">
         <div className="flex items-end gap-2">
           <textarea
@@ -397,6 +481,7 @@ export default function ChatThread({
           )}
         </div>
       </div>
+      )}
     </>
   );
 }

@@ -21,8 +21,8 @@ export interface ReviewUser {
   id: string;
   role: string | null;
   fullName: string;
+  /** Research ID; '' for Careteam/Admin accounts. */
   username: string;
-  displayId: string | null;
 }
 
 export interface ReviewConversation {
@@ -56,7 +56,6 @@ const toUser = (id: string, role: string | null, p: Row | null | undefined): Rev
   role,
   fullName: ((p?.full_name as string | null) ?? '').trim(),
   username: (p?.username as string | null) ?? '',
-  displayId: (p?.display_id as string | null) || null,
 });
 
 /** Conversations (all roles, or one), newest activity first, `limit` per page. */
@@ -106,7 +105,7 @@ export async function openReviewConversation(
 
   const [{ data: role, error: roleError }, { data: profile, error: profileError }] = await Promise.all([
     admin.from('account_roles').select('role').eq('user_id', ownerId).maybeSingle(),
-    admin.from('profiles').select('full_name, username, display_id').eq('id', ownerId).maybeSingle(),
+    admin.from('profiles').select('full_name, username').eq('id', ownerId).maybeSingle(),
   ]);
   if (roleError) throw roleError;
   if (profileError) throw profileError;

@@ -10,13 +10,17 @@ import { staffText } from '@/lib/i18n/staff';
 
 export type AccountRole = 'patient' | 'staff' | 'admin';
 
+/** Latest invitation email of an account ('expired' = sent, the link no longer works). */
+export type InvitationStatus = 'pending' | 'sent' | 'failed' | 'expired' | 'accepted';
+
 /** Role labels are in the staff text (src/lib/i18n/staff, `users.roles`). */
 
 export interface ManagedUser {
   id: string;
+  /** Research ID (REDCap participant_code); '' for Careteam/Admin accounts. */
   username: string;
+  /** The display name. */
   fullName: string;
-  displayId: string;
   email: string;
   phone: string;
   role: AccountRole;
@@ -29,6 +33,9 @@ export interface ManagedUser {
   lessonsCompleted: number;
   alertsSent: number;
   openAlerts: number;
+  invitationStatus: InvitationStatus | null;
+  /** When the latest invitation was sent (or created, while waiting). */
+  invitationAt: string | null;
 }
 
 export class UsersError extends Error {
@@ -52,7 +59,6 @@ export async function listUsers(supabase: SupabaseClient): Promise<ManagedUser[]
     id: String(r.user_id),
     username: String(r.username ?? ''),
     fullName: String(r.full_name ?? ''),
-    displayId: String(r.display_id ?? ''),
     email: String(r.email ?? ''),
     phone: String(r.phone ?? ''),
     role: (r.role as AccountRole) ?? 'patient',
@@ -65,6 +71,8 @@ export async function listUsers(supabase: SupabaseClient): Promise<ManagedUser[]
     lessonsCompleted: num(r.lessons_completed),
     alertsSent: num(r.alerts_sent),
     openAlerts: num(r.open_alerts),
+    invitationStatus: (r.invitation_status as InvitationStatus | null) ?? null,
+    invitationAt: (r.invitation_at as string | null) ?? null,
   }));
 }
 
@@ -87,23 +95,41 @@ async function callApi(url: string, method: string, body: unknown): Promise<void
 }
 
 export interface NewUserInput {
+  /** Patients only. */
   username: string;
   email: string;
+  /** 'invite': email a link to set a password; 'password': a temporary password. */
+  signIn: 'invite' | 'password';
+  /** The invitation email's language. */
+  language: 'en' | 'es';
+  /** signIn 'password' only. */
   password: string;
   role: AccountRole;
-  displayId: string;
+  /** Display name. */
+  name: string;
   phone: string;
+}
+
+export interface UserChanges {
+  role?: AccountRole;
+  name?: string;
+  email?: string;
+  username?: string;
+  isActive?: boolean;
+  phone?: string;
 }
 
 export function createUser(input: NewUserInput) {
   return callApi('/api/admin/users', 'POST', input);
 }
 
-export function updateUser(
-  id: string,
-  changes: { role?: AccountRole; displayId?: string; isActive?: boolean; phone?: string },
-) {
+export function updateUser(id: string, changes: UserChanges) {
   return callApi(`/api/admin/users/${encodeURIComponent(id)}`, 'PATCH', changes);
+}
+
+/** (Re)send the invitation email; replaces any earlier link. */
+export function resendInvitation(id: string) {
+  return callApi(`/api/admin/users/${encodeURIComponent(id)}/invite`, 'POST', {});
 }
 
 export function resetPassword(id: string, password: string) {
@@ -131,6 +157,7 @@ export async function broadcastMessage(
 // Validation shared by the Add User and Reset Password forms
 
 export const USERNAME_RE = /^[A-Za-z0-9]{3,20}$/;
+export const NAME_MAX = 100;
 export const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 export const BROADCAST_MAX = 5000;
 
@@ -201,4 +228,9 @@ export function generateTempPassword(): string {
     [chars[i], chars[j]] = [chars[j], chars[i]];
   }
   return chars.join('');
+}
+
+/** What to call an account in toasts and confirmations: display name, then @username, then email. */
+export function accountLabel(u: Pick<ManagedUser, 'fullName' | 'username' | 'email'>): string {
+  return u.fullName.trim() || (u.username ? `@${u.username}` : u.email);
 }

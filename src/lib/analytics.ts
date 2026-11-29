@@ -154,7 +154,6 @@ export interface PatientSummary {
   id: string;
   fullName: string;
   username: string;
-  displayId: string | null;
   active: boolean;
   lastActiveAt: string | null;
   lessonsOpened: number;
@@ -170,7 +169,6 @@ export async function listPatients(supabase: SupabaseClient): Promise<PatientSum
     id: String(r.user_id),
     fullName: String(r.full_name ?? ''),
     username: String(r.username ?? ''),
-    displayId: (r.display_id as string | null) ?? null,
     active: Boolean(r.is_active),
     lastActiveAt: (r.last_active_at as string | null) ?? null,
     lessonsOpened: num(r.lessons_opened),

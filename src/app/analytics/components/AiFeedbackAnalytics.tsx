@@ -12,6 +12,8 @@ import {
   FEEDBACK_BUCKETS,
   FEEDBACK_RANGES,
   FeedbackError,
+  LEVEL_RANGES,
+  RATING_LEVELS,
   feedbackQuery,
   getFeedbackStats,
   readFeedbackQuery,
@@ -21,6 +23,7 @@ import {
   type FeedbackFilters,
   type FeedbackGroup,
   type FeedbackStats,
+  type RatingLevelFilter,
 } from '@/lib/ai-feedback';
 import type { ExportFn } from './AnalyticsClient';
 import { SMALL_SAMPLE } from './AiFeedbackTrendChart';
@@ -65,6 +68,15 @@ function Segmented<V extends string>({ value, options, onChange }: { value: V; o
     </div>
   );
 }
+
+/** Combined score levels, Very Low first. */
+const LEVEL_STYLE: Record<(typeof RATING_LEVELS)[number], string> = {
+  very_low: 'bg-danger/15 text-danger',
+  low: 'bg-danger/5 text-danger',
+  moderate: 'bg-muted text-foreground',
+  high: 'bg-success/5 text-success',
+  very_high: 'bg-success/15 text-success',
+};
 
 export default function AiFeedbackAnalytics({ refreshKey, onLoaded, onExportReady }: Props) {
   const { t, locale } = useStaffT();
@@ -147,6 +159,7 @@ export default function AiFeedbackAnalytics({ refreshKey, onLoaded, onExportRead
     const row = (section: string, group: string, a: FeedbackAggregate) => [
       section, group, a.answers, a.rated, a.patients, a.raters, fixed(a.avgUsability), a.top2Share == null ? '' : Math.round(a.top2Share * 1000) / 10,
       a.nUsability, fixed(a.avgSafety), a.safetyCount[2], a.safetyCount[1], a.safetyCount[0], a.nSafety, a.comments,
+      ...a.combinedCount, a.nCombined,
     ];
     onExportReady(() =>
       downloadCsv(
@@ -154,6 +167,8 @@ export default function AiFeedbackAnalytics({ refreshKey, onLoaded, onExportRead
         [
           'Section', 'Group', 'Answers', 'Rated', 'Patients', 'Patients rating', 'Avg usability', 'Usability 4-5 (%)',
           'Usability n', 'Avg safety', 'Safe', 'Concern', 'Unsafe', 'Safety n', 'Comments',
+          'Combined Very Low (2-3)', 'Combined Low (4)', 'Combined Moderate (5)', 'Combined High (6-7)',
+          'Combined Very High (8)', 'Combined n',
         ],
         [
           row('Overall', '', stats.overall),
@@ -165,7 +180,7 @@ export default function AiFeedbackAnalytics({ refreshKey, onLoaded, onExportRead
     return () => onExportReady(null);
   }, [stats, onExportReady]);
 
-  const answersHref = (extra: { usability?: number; safety?: number } = {}) =>
+  const answersHref = (extra: { usability?: number; safety?: number; level?: RatingLevelFilter } = {}) =>
     `/analytics/ai-feedback/answers?${feedbackQuery({ ...filters, ...extra })}`;
 
   const filterBar = (
@@ -367,6 +382,32 @@ export default function AiFeedbackAnalytics({ refreshKey, onLoaded, onExportRead
                   </Link>
                 ))}
               </div>
+            </div>
+          </div>
+
+          {/* Combined score: usability + safety (2-8) */}
+          <div className={`${CARD} p-5`}>
+            <div className="flex flex-wrap items-baseline justify-between gap-2 mb-4">
+              <h2 className="text-[15px] font-600 text-foreground">{T.combined}</h2>
+              <div className="flex items-baseline gap-3">
+                {o.combinedCount[0] + o.combinedCount[1] > 0 && (
+                  <Link href={answersHref({ level: 'alert' })} className="text-[12.5px] font-600 text-danger hover:underline">
+                    {T.lowOrVeryLow(o.combinedCount[0] + o.combinedCount[1])}
+                  </Link>
+                )}
+                <span className="text-[12px] text-muted-foreground">{T.n(o.nCombined)}</span>
+              </div>
+            </div>
+            <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5">
+              {RATING_LEVELS.map((lvl, i) => (
+                <Link key={lvl} href={answersHref({ level: lvl })} className={`rounded-lg p-3 hover:opacity-80 ${LEVEL_STYLE[lvl]}`}>
+                  <p className="text-[12px] font-600">
+                    {T.levels[lvl]} <span className="font-500 opacity-70">· {LEVEL_RANGES[lvl]}</span>
+                  </p>
+                  <p className="text-[20px] font-700 tabular-nums mt-0.5">{o.combinedCount[i]}</p>
+                  <p className="text-[11px] opacity-80 tabular-nums">{pct(o.combinedShare[i] ?? 0)}</p>
+                </Link>
+              ))}
             </div>
           </div>
 

@@ -2,10 +2,11 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import { staffText } from '@/lib/i18n/staff';
 
 /**
- * Staff side of "I need assistance" requests (public.assistance_requests).
- * Patients create them from the mobile app; staff move them
- * NEW -> ACK -> RESOLVED. Staff notes live in assistance_request_notes,
- * which only staff can read (RLS).
+ * Staff side of alerts (public.assistance_requests): "I need assistance" requests that patients
+ * send from the mobile app, and AI alerts the database raises itself (an answer that told a
+ * patient to call 911/988, an answer rated Low or Very Low). Staff move them
+ * NEW -> ACK -> RESOLVED. Staff notes live in assistance_request_notes, which only staff can
+ * read (RLS).
  */
 
 export type AlertStatus = 'NEW' | 'ACK' | 'RESOLVED';
@@ -18,12 +19,35 @@ export type AlertFilter = 'open' | 'new' | 'ack' | 'resolved' | 'all';
  */
 export const ALERT_FILTERS: AlertFilter[] = ['open', 'new', 'ack', 'resolved', 'all'];
 
+/** assistance_requests.kind */
+export type AlertKind = 'assistance' | 'ai_emergency' | 'ai_low_rating';
+export const ALERT_KINDS: AlertKind[] = ['assistance', 'ai_emergency', 'ai_low_rating'];
+export const isAlertKind = (v: unknown): v is AlertKind => ALERT_KINDS.includes(v as AlertKind);
+
+/** Combined AI rating level (usability 1-5 + safety 1-3 = 2..8). */
+export type RatingLevel = 'very_low' | 'low' | 'moderate' | 'high' | 'very_high';
+
+/** What the database stored with an AI alert. */
+export interface AiAlertDetails {
+  conversationId: string | null;
+  messageId: string | null;
+  usability: number | null;
+  safety: number | null;
+  score: number | null;
+  level: RatingLevel | null;
+  comment: string | null;
+}
+
 export interface AssistanceAlert {
   id: string;
   patientId: string;
   patientName: string;
   username: string;
+  kind: AlertKind;
+  /** The patient's message; for AI alerts, the question the AI answer replied to. */
   message: string;
+  /** AI alerts only. */
+  ai: AiAlertDetails | null;
   status: AlertStatus;
   createdAt: string;
   acknowledgedAt: string | null;
@@ -48,7 +72,7 @@ export class AlertError extends Error {
 }
 
 const BASE_COLUMNS =
-  'id, patient_id, message, status, created_at, acknowledged_at, acknowledged_by, resolved_at, resolved_by, ' +
+  'id, patient_id, kind, details, message, status, created_at, acknowledged_at, acknowledged_by, resolved_at, resolved_by, ' +
   'note:assistance_request_notes(notes, updated_at, updated_by), ';
 const SELECT = BASE_COLUMNS + 'patient:profiles(id, full_name, username)';
 // !inner: rows whose participant doesn't match the search are dropped.
@@ -60,6 +84,8 @@ export interface AlertSearch {
   /** Local calendar dates, YYYY-MM-DD, inclusive. Filter on Occurred. */
   from?: string;
   to?: string;
+  /** One kind of alert; all kinds when missing. */
+  kind?: AlertKind;
 }
 
 /** Strip characters that have meaning in PostgREST filter syntax. */
@@ -78,6 +104,31 @@ function localDayStart(date: string, addDays = 0): string | null {
 type Row = Record<string, unknown>;
 const one = (v: unknown): Row | null => (Array.isArray(v) ? (v[0] as Row) ?? null : (v as Row) ?? null);
 
+const LEVELS: RatingLevel[] = ['very_low', 'low', 'moderate', 'high', 'very_high'];
+const numOrNull = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
+const strOrNull = (v: unknown) => (typeof v === 'string' && v.trim() ? v : null);
+
+function toDetails(kind: AlertKind, v: unknown): AiAlertDetails | null {
+  if (kind === 'assistance') return null;
+  const d = (v && typeof v === 'object' ? v : {}) as Row;
+  return {
+    conversationId: strOrNull(d.conversation_id),
+    messageId: strOrNull(d.message_id),
+    usability: numOrNull(d.usability),
+    safety: numOrNull(d.safety),
+    score: numOrNull(d.score),
+    level: LEVELS.includes(d.level as RatingLevel) ? (d.level as RatingLevel) : null,
+    comment: strOrNull(d.comment),
+  };
+}
+
+/** Where staff read the AI answer behind an AI alert. */
+export function aiAlertHref(ai: AiAlertDetails | null): string | null {
+  if (!ai?.conversationId) return null;
+  const m = ai.messageId ? `&m=${encodeURIComponent(ai.messageId)}` : '';
+  return `/ai-conversations?c=${encodeURIComponent(ai.conversationId)}${m}`;
+}
+
 function toAlert(r: Row): AssistanceAlert {
   const p = one(r.patient);
   const n = one(r.note);
@@ -89,7 +140,9 @@ function toAlert(r: Row): AssistanceAlert {
     patientId: String(r.patient_id),
     patientName: fullName || (username ? `@${username}` : staffText().alerts.errors.unknownParticipant),
     username,
+    kind: isAlertKind(r.kind) ? r.kind : 'assistance',
     message: String(r.message ?? ''),
+    ai: toDetails(isAlertKind(r.kind) ? r.kind : 'assistance', r.details),
     status,
     createdAt: String(r.created_at),
     acknowledgedAt: (r.acknowledged_at as string | null) ?? null,
@@ -123,6 +176,7 @@ export async function listAlerts(
   const toIso = search.to ? localDayStart(search.to, 1) : null;
   if (fromIso) q = q.gte('created_at', fromIso);
   if (toIso) q = q.lt('created_at', toIso);
+  if (search.kind) q = q.eq('kind', search.kind);
 
   if (filter === 'open') q = q.in('status', ['NEW', 'ACK']);
   else if (filter === 'new') q = q.eq('status', 'NEW');

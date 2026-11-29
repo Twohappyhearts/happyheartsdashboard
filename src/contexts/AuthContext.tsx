@@ -172,10 +172,13 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 };
 
-export function displayName(p: { fullName?: string; full_name?: string; username?: string } | null | undefined) {
+/** The display name; without one, @username (patients) or the email (Careteam/Admin have no username). */
+export function displayName(
+  p: { fullName?: string; full_name?: string; username?: string | null; email?: string | null } | null | undefined,
+) {
   if (!p) return staffText().common.unknown;
   const name = (p.fullName ?? p.full_name ?? '').trim();
-  return name || (p.username ? `@${p.username}` : staffText().common.unknown);
+  return name || (p.username ? `@${p.username}` : p.email?.trim() || staffText().common.unknown);
 }
 
 export function initials(name: string) {

@@ -7,14 +7,15 @@ import { useStaffT } from '@/lib/i18n/staff/context';
 
 interface Props {
   open: boolean;
-  username: string;
+  /** Display name, @username or email (see accountLabel). */
+  label: string;
   busy?: boolean;
   onCancel: () => void;
   onConfirm: () => void;
 }
 
 /** Warning shown before re-enabling a disabled account (Prompt 6 wording). */
-export default function ReenableConfirmModal({ open, username, busy, onCancel, onConfirm }: Props) {
+export default function ReenableConfirmModal({ open, label, busy, onCancel, onConfirm }: Props) {
   const T = useStaffT().t.users.reenableForm;
   return (
     <Modal
@@ -42,7 +43,7 @@ export default function ReenableConfirmModal({ open, username, busy, onCancel, o
         <div className="space-y-2 text-[13px] text-foreground">
           <p>
             {T.bodyBefore}
-            <span className="font-mono">@{username}</span>
+            <span className="font-600">{label}</span>
             {T.bodyAfter}
           </p>
           <p className="font-600">{T.question}</p>

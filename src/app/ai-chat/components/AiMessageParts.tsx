@@ -3,6 +3,8 @@
 import React, { useMemo, useState } from 'react';
 import MarkdownIt, { type StateCore, type Token } from 'markdown-it';
 import { getToolName, isToolUIPart, type UIMessage } from 'ai';
+import { CHART_TOOL, QUERY_TOOL, type QueryOutput } from '@/lib/agent-data';
+import { collectDataResults, DataChartCard, DataResultCard } from './DataParts';
 import Icon from '@/components/ui/AppIcon';
 import {
   asciiDigits,
@@ -147,6 +149,8 @@ interface Props {
   streaming: boolean;
   /** Open the original file of a knowledge-base source that has no web page. */
   onOpenDocument?: (documentId: string) => Promise<void>;
+  /** Data assistant: query results of the whole conversation (a chart may use an earlier one). */
+  dataResults?: Map<string, QueryOutput>;
 }
 
 const SEARCH_TOOLS = new Set(['searchKnowledge', 'webSearch']);
@@ -194,8 +198,10 @@ export default function AiMessageParts({
   message,
   streaming,
   onOpenDocument,
+  dataResults,
 }: Props) {
   const searchResults = useMemo(() => collectSearchResults(message), [message]);
+  const queryResults = useMemo(() => dataResults ?? collectDataResults([message]), [dataResults, message]);
   const hosts = useMemo(() => linkableHosts(message), [message]);
   const emergency = useMemo(() => emergencyOf(message), [message]);
 
@@ -207,6 +213,8 @@ export default function AiMessageParts({
     if (!isToolUIPart(part)) return null;
     const name = getToolName(part);
     if (SEARCH_TOOLS.has(name)) return <SearchCard key={part.toolCallId} part={part as ToolPart} web={name === 'webSearch'} />;
+    if (name === QUERY_TOOL) return <DataResultCard key={part.toolCallId} part={part as ToolPart} />;
+    if (name === CHART_TOOL) return <DataChartCard key={part.toolCallId} part={part as ToolPart} results={queryResults} />;
     if (name === OLD_CARETEAM_TOOL) return null;
     return <GenericToolCard key={part.toolCallId} name={name} part={part as ToolPart} />;
   };

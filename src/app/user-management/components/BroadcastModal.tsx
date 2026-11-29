@@ -69,7 +69,7 @@ export default function BroadcastModal({ open, users, onClose, onSent }: Props) 
       (u) =>
         u.username.toLowerCase().includes(q) ||
         u.fullName.toLowerCase().includes(q) ||
-        u.displayId.toLowerCase().includes(q),
+        u.email.toLowerCase().includes(q),
     );
   }, [recipients, search]);
 

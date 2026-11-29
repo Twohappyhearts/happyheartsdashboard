@@ -21,7 +21,6 @@ interface Row {
   id: string;
   username: string;
   fullName: string;
-  displayId: string;
   status: Status;
   /** The latest acceptance, even an outdated one. */
   version: number | null;
@@ -70,7 +69,6 @@ export default function NoticeAcceptance() {
               id: u.id,
               username: u.username,
               fullName: u.fullName,
-              displayId: u.displayId,
               status,
               version: c?.version ?? null,
               termsVersion: c?.termsVersion ?? null,
@@ -107,11 +105,10 @@ export default function NoticeAcceptance() {
   const exportCsv = () =>
     downloadCsv(
       `ai-notice-${todayStamp()}.csv`,
-      ['Username', 'Name', 'Participant ID', 'Status', 'Notice version', 'Terms of Use version', 'Accepted at'],
+      ['Username', 'Name', 'Status', 'Notice version', 'Terms of Use version', 'Accepted at'],
       rows.map((r) => [
         r.username,
         r.fullName,
-        r.displayId,
         CSV_STATUS[r.status],
         r.version == null ? '' : String(r.version),
         r.termsVersion == null ? '' : String(r.termsVersion),
@@ -308,10 +305,9 @@ export default function NoticeAcceptance() {
                     {visible.map((r) => (
                       <tr key={r.id} className="border-b border-border last:border-0 hover:bg-muted/30">
                         <td className="px-5 py-3">
-                          <p className="font-600 text-foreground">{r.username}</p>
-                          {r.fullName && <p className="text-[11.5px] text-muted-foreground">{r.fullName}</p>}
+                          <p className="font-600 text-foreground">{r.fullName || `@${r.username}`}</p>
                         </td>
-                        <td className="px-5 py-3 font-mono text-[12px] text-secondary-foreground">{r.displayId || '—'}</td>
+                        <td className="px-5 py-3 font-mono text-[12px] text-secondary-foreground">{r.username || '—'}</td>
                         <td className="px-5 py-3">
                           <Badge variant={STATUS_BADGE[r.status]} label={STATUS_LABEL[r.status]} size="sm" />
                         </td>

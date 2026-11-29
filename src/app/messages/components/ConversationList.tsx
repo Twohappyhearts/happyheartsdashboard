@@ -21,6 +21,9 @@ interface Props {
 
 type Filter = 'all' | 'awaiting';
 
+/** The patient wrote last, in a conversation the team can still answer. */
+const awaitingReply = (c: ConversationSummary) => !c.deletedAt && c.lastMessage?.senderRole === 'user';
+
 export default function ConversationList({
   conversations,
   activeId,
@@ -37,18 +40,19 @@ export default function ConversationList({
   const [filter, setFilter] = useState<Filter>('all');
 
   const awaitingCount = useMemo(
-    () => conversations.filter((c) => c.lastMessage?.senderRole === 'user').length,
+    () => conversations.filter(awaitingReply).length,
     [conversations]
   );
 
   const visible = useMemo(() => {
     const q = query.trim().toLowerCase();
     return conversations.filter((c) => {
-      if (filter === 'awaiting' && c.lastMessage?.senderRole !== 'user') return false;
+      if (filter === 'awaiting' && !awaitingReply(c)) return false;
       if (!q) return true;
       return (
         c.patient.fullName.toLowerCase().includes(q) ||
-        c.patient.username.toLowerCase().includes(q)
+        c.patient.username.toLowerCase().includes(q) ||
+        c.title.toLowerCase().includes(q)
       );
     });
   }, [conversations, query, filter]);
@@ -151,7 +155,7 @@ export default function ConversationList({
             {visible.map((c) => {
               const name = patientName(c.patient);
               const last = c.lastMessage;
-              const awaiting = last?.senderRole === 'user';
+              const awaiting = awaitingReply(c);
               const prefix = !last ? '' : last.senderRole === 'user' ? '' : last.senderId === myId ? T.youPrefix : T.teamPrefix;
               const isActive = c.id === activeId;
               return (
@@ -160,7 +164,7 @@ export default function ConversationList({
                     onClick={() => onSelect(c.id)}
                     className={`w-full flex items-start gap-3 px-4 py-3 text-left transition-colors ${
                       isActive ? 'bg-primary/10' : 'hover:bg-muted/60'
-                    }`}
+                    } ${c.deletedAt ? 'opacity-70' : ''}`}
                   >
                     <div className="relative shrink-0">
                       <div className="w-10 h-10 rounded-full gradient-primary flex items-center justify-center text-primary-foreground text-[13px] font-700">
@@ -178,6 +182,16 @@ export default function ConversationList({
                         <span className={`text-[11px] shrink-0 ${awaiting ? 'text-primary font-600' : 'text-muted-foreground'}`}>
                           {formatListTime(c.lastMessageAt)}
                         </span>
+                      </div>
+                      <div className="flex items-center gap-1.5 mt-0.5 min-w-0">
+                        <p className="text-[12.5px] font-600 text-secondary-foreground truncate">
+                          {c.title || T.newConversation}
+                        </p>
+                        {c.deletedAt && (
+                          <span className="shrink-0 px-1.5 py-px rounded bg-muted text-[10.5px] font-600 text-muted-foreground">
+                            {T.deletedBadge}
+                          </span>
+                        )}
                       </div>
                       <p className={`text-[12.5px] truncate mt-0.5 ${awaiting ? 'text-foreground' : 'text-muted-foreground'}`}>
                         {!last ? (

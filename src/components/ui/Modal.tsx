@@ -2,6 +2,7 @@
 
 import React, { useCallback, useEffect, useId, useState } from 'react';
 import Icon from '@/components/ui/AppIcon';
+import BodyPortal from '@/components/ui/BodyPortal';
 import { useStaffT } from '@/lib/i18n/staff/context';
 
 interface ModalProps {
@@ -128,7 +129,7 @@ export default function Modal({ open, onClose, title, children, size = 'md', foo
   const footerContent = typeof footer === 'function' ? footer(requestClose) : footer;
 
   return (
-    <>
+    <BodyPortal>
       <div
         className="fixed inset-0 z-[60] flex items-center justify-center p-4 fade-in"
         data-overlay="modal"
@@ -165,6 +166,6 @@ export default function Modal({ open, onClose, title, children, size = 'md', foo
         </div>
       </div>
       {discardPrompt}
-    </>
+    </BodyPortal>
   );
 }

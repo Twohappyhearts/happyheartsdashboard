@@ -172,8 +172,7 @@ export default function IndividualAnalytics({ refreshKey, onLoaded, onExportRead
     return users.filter(
       (u) =>
         u.fullName.toLowerCase().includes(q) ||
-        u.username.toLowerCase().includes(q) ||
-        (u.displayId ?? '').toLowerCase().includes(q),
+        u.username.toLowerCase().includes(q),
     );
   }, [users, search]);
 
@@ -233,7 +232,6 @@ export default function IndividualAnalytics({ refreshKey, onLoaded, onExportRead
                       <p className="text-[12px] font-600 text-foreground truncate">{name}</p>
                       <p className="text-[10px] text-muted-foreground font-mono">
                         @{user.username}
-                        {user.displayId ? ` · ${user.displayId}` : ''}
                       </p>
                     </div>
                   </div>

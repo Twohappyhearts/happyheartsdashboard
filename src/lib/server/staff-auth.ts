@@ -1,5 +1,6 @@
 import 'server-only';
 import { NextResponse } from 'next/server';
+import type { SupabaseClient } from '@supabase/supabase-js';
 import { createClient } from '@/lib/supabase/server';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { getStaffLang } from '@/lib/i18n/staff/server';
@@ -70,6 +71,41 @@ export async function requireAdminCaller(forbidden = 'Only an active Admin accou
 export const USERNAME_RE = /^[A-Za-z0-9]{3,20}$/;
 export const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 export const ROLES: AccountRole[] = ['patient', 'staff', 'admin'];
+/** profiles.full_name (the display name) is at most this long. */
+export const NAME_MAX = 100;
+
+/** Whether another account already uses this research ID (usernames are unique, case-insensitive). */
+export async function usernameTaken(admin: SupabaseClient, username: string, exceptUserId?: string): Promise<boolean> {
+  let q = admin
+    .from('profiles')
+    .select('id')
+    .ilike('username', username.replace(/[%_\\]/g, '\\$&'))
+    .limit(1);
+  if (exceptUserId) q = q.neq('id', exceptUserId);
+  const { data, error } = await q;
+  if (error) throw error;
+  return (data?.length ?? 0) > 0;
+}
+
+/** Appends to audit_log (service role only). Who changed which account, and from what to what. */
+export async function writeAudit(
+  admin: SupabaseClient,
+  caller: StaffCaller,
+  action: string,
+  subjectUserId: string,
+  details: Record<string, unknown>,
+): Promise<void> {
+  const { error } = await admin.from('audit_log').insert({
+    actor_id: caller.userId,
+    actor_role: caller.role,
+    action,
+    target_type: 'profile',
+    target_id: subjectUserId,
+    subject_user_id: subjectUserId,
+    details,
+  });
+  if (error) throw error;
+}
 
 /** Same rules as the dashboard form (min 8, upper, lower, digit). */
 export function passwordProblem(pw: unknown): string | null {

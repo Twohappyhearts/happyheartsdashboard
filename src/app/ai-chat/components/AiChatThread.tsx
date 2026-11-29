@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useLayoutEffect, useRef, useState } from 'react';
+import React, { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { UIMessage } from 'ai';
 import { toast } from 'sonner';
 import { openAgentDocument, siblingIdsOf } from '@/lib/agent-chat';
@@ -8,6 +8,7 @@ import { messageText as textOf, useAgentChat } from '@/lib/use-agent-chat';
 import Icon from '@/components/ui/AppIcon';
 import EmptyState from '@/components/ui/EmptyState';
 import AiMessageParts from './AiMessageParts';
+import { collectDataResults } from './DataParts';
 import { useStaffT } from '@/lib/i18n/staff/context';
 
 const MAX_LENGTH = 4000;
@@ -152,6 +153,8 @@ export default function AiChatThread({ conversationId, title, initialMessages, o
   });
 
   const T = useStaffT().t.aiChat;
+  /** Study-data query results by id: a chart may use a result from an earlier reply. */
+  const dataResults = useMemo(() => collectDataResults(messages), [messages]);
   const [draft, setDraft] = useState('');
   const scrollRef = useRef<HTMLDivElement>(null);
   const stickToBottom = useRef(true);
@@ -248,6 +251,7 @@ export default function AiChatThread({ conversationId, title, initialMessages, o
                       message={m}
                       streaming={busy && i === messages.length - 1}
                       onOpenDocument={(id) => openAgentDocument(id)}
+                      dataResults={dataResults}
                     />
                   </div>
                 </div>

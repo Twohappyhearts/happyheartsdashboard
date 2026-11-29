@@ -65,7 +65,7 @@ export default function SurveyParticipantLinks({ surveys }: SurveyParticipantLin
 
   const filteredUsers = patients.filter(u => {
     const q = search.toLowerCase();
-    return u.username.toLowerCase().includes(q) || u.fullName.toLowerCase().includes(q) || u.displayId.toLowerCase().includes(q);
+    return u.username.toLowerCase().includes(q) || u.fullName.toLowerCase().includes(q);
   });
 
   const buildLink = (survey: Survey, username: string) => personalizedLink(survey.url, username);
@@ -182,7 +182,6 @@ export default function SurveyParticipantLinks({ surveys }: SurveyParticipantLin
                     <tr key={`plink-${user.id}-${selectedSurvey.id}`} className="border-b border-border last:border-0 hover:bg-muted/20 transition-colors duration-100">
                       <td className="px-5 py-3">
                         <p className="text-[13px] font-500 text-foreground">{displayName({ fullName: user.fullName, username: user.username })}</p>
-                        {user.displayId && <p className="text-[11px] text-muted-foreground">{user.displayId}</p>}
                       </td>
                       <td className="px-5 py-3">
                         <code className="text-[12px] font-mono text-muted-foreground bg-muted px-2 py-0.5 rounded">{user.username}</code>

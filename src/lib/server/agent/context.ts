@@ -1,5 +1,7 @@
 import 'server-only';
 import { generateText, getToolName, isToolUIPart, type UIMessage } from 'ai';
+import { CHART_TOOL, QUERY_TOOL, type ChartSpec, type QueryOutput } from '@/lib/agent-data';
+import { compactQueryOutput } from './data/tools';
 import type { AgentConfig } from './config';
 import { measureMessages, measureText } from './measure';
 import { summaryModel, thinkingOptions } from './model';
@@ -81,6 +83,25 @@ function trimRagResults(messages: UIMessage[], keepTurns: number, chars: number)
   );
 }
 
+/**
+ * Study data (research team): query results as the model reads them (the first rows). The stored message keeps
+ * every row for the dashboard; the model and the size budget only see this part.
+ */
+function compactDataResults(messages: UIMessage[]): UIMessage[] {
+  return messages.map((m) =>
+    m.role !== 'assistant'
+      ? m
+      : {
+          ...m,
+          parts: m.parts.map((p) =>
+            isToolUIPart(p) && getToolName(p) === QUERY_TOOL && p.state === 'output-available'
+              ? { ...p, output: compactQueryOutput(p.output as QueryOutput) }
+              : p,
+          ),
+        },
+  );
+}
+
 const exempt = new Map<string, number>();
 /** Size of the fixed-reply table (constant, so measured once per unit). */
 function exemptSize(unit: AgentConfig['contextUnit']): number {
@@ -102,6 +123,7 @@ export function buildContext(
   const sizeOf = (msgs: UIMessage[]) => instructionSize + measureMessages(msgs, cfg.contextUnit);
 
   let msgs = dropOldReasoning(messages);
+  if (opts.data) msgs = compactDataResults(msgs);
   let size = sizeOf(msgs);
   let level: CompressionLevel = 'none';
 
@@ -118,7 +140,7 @@ export function buildContext(
 const MAX_MESSAGE_CHARS = 4000;
 
 /** Text transcript for the summarizer: no reasoning, no RAG passages (they can be searched again). */
-function transcript(items: StoredMessage[]): string {
+function transcript(items: StoredMessage[], staff: boolean): string {
   return items
     .map(({ message }) => {
       const bits: string[] = [];
@@ -132,6 +154,10 @@ function transcript(items: StoredMessage[]): string {
               ? 'denied by the patient'
               : p.state === 'output-error'
                 ? `failed: ${p.errorText}`
+                : name === QUERY_TOOL && p.state === 'output-available'
+                  ? `${(p.output as QueryOutput).rowCount} rows; first rows: ${JSON.stringify((p.output as QueryOutput).rows.slice(0, 5))}`
+                : name === CHART_TOOL && p.state === 'output-available'
+                  ? `${(p.output as ChartSpec).type} chart shown`
                 : name === SEARCH_TOOL
                   ? 'searched the knowledge base'
                   : RESULT_TOOLS.has(name)
@@ -143,11 +169,22 @@ function transcript(items: StoredMessage[]): string {
         }
       }
       const text = bits.join('\n').slice(0, MAX_MESSAGE_CHARS);
-      return text ? `${message.role === 'user' ? 'Patient' : 'Assistant'}: ${text}` : '';
+      const who = message.role === 'user' ? (staff ? 'Research team member' : 'Patient') : 'Assistant';
+      return text ? `${who}: ${text}` : '';
     })
     .filter(Boolean)
     .join('\n\n');
 }
+
+const STAFF_SUMMARY_INSTRUCTIONS = [
+  'You compress a conversation between a member of the Happy Hearts research team and the HappyHearts assistant, which answers health-education questions (as it would for a patient) and questions about the study data (by querying the database).',
+  'Write a concise summary the assistant can rely on to continue the conversation. Keep:',
+  '- the questions asked and the key answers (for health answers, the source material titles cited; for data answers, the exact numbers found);',
+  '- definitions and choices agreed on (which accounts count, date ranges, time zone, research IDs named);',
+  '- how the data was queried (tables, joins, filters), and queries that failed and why;',
+  '- open questions.',
+  'Use bullet points. Write in the language of the conversation. Max ~300 words.',
+].join('\n');
 
 const SUMMARY_INSTRUCTIONS = [
   'You compress a conversation between a patient and the HappyHearts health-education assistant.',
@@ -163,7 +200,13 @@ const SUMMARY_INSTRUCTIONS = [
  * Summarize every turn of the branch except the last `keepRecentTurns` (building on the summary
  * this branch already has). Returns true if a new summary was saved.
  */
-export async function summarize(admin: SupabaseClient, state: AgentState, cfg: AgentConfig): Promise<boolean> {
+export async function summarize(
+  admin: SupabaseClient,
+  state: AgentState,
+  cfg: AgentConfig,
+  /** A research-team member's conversation (it may include study data). */
+  staff = false,
+): Promise<boolean> {
   const turns = splitTurns(state.recent);
   const keep = Math.max(1, cfg.keepRecentTurns);
   if (turns.length <= keep) return false;
@@ -176,14 +219,14 @@ export async function summarize(admin: SupabaseClient, state: AgentState, cfg: A
   const previous = state.conversation.summary?.trim();
   const prompt = [
     previous ? `Existing summary of the earlier part:\n${previous}\n` : '',
-    `Conversation to add to the summary:\n${transcript(old)}`,
+    `Conversation to add to the summary:\n${transcript(old, staff)}`,
     '',
     previous ? 'Write the updated summary covering both.' : 'Write the summary.',
   ].join('\n');
 
   const { text } = await generateText({
     model: summaryModel(cfg),
-    instructions: SUMMARY_INSTRUCTIONS,
+    instructions: staff ? STAFF_SUMMARY_INSTRUCTIONS : SUMMARY_INSTRUCTIONS,
     prompt,
     maxOutputTokens: 1200,
     providerOptions: thinkingOptions(cfg, false),

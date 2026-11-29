@@ -128,7 +128,6 @@ export default function AiReviewClient() {
         owner.role && owner.role !== 'patient' ? t.users.roleNames[owner.role] : null,
         owner.fullName,
         owner.username && `@${owner.username}`,
-        owner.displayId,
       ]
         .filter(Boolean)
         .join(' · ') || T.unknownUser

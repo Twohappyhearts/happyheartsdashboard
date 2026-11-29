@@ -12,8 +12,8 @@ export interface ReviewUser {
   id: string;
   role: ReviewRole | null;
   fullName: string;
+  /** Research ID; '' for Careteam/Admin accounts. */
   username: string;
-  displayId: string | null;
 }
 
 export interface ReviewConversation {

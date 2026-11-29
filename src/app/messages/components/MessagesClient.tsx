@@ -18,7 +18,9 @@ import {
   listConversations,
   messageHistory,
   newMessageId,
+  openConversationForPatient,
   purgeMessage,
+  renameConversation,
   restoreMessage,
   sendMessage,
   subscribeToAllMessages,
@@ -363,6 +365,7 @@ export default function MessagesClient() {
         deletedAt: null,
         deletedByRole: null,
         purged: false,
+        editCount: 0,
       };
       updateThread(conversationId, (s) => ({ ...s, byId: mergeInto(s.byId, [pending]) }));
       void deliver(pending);
@@ -431,6 +434,41 @@ export default function MessagesClient() {
     [addConversation, select]
   );
 
+  const onRename = useCallback(
+    async (conversationId: string, title: string): Promise<boolean> => {
+      try {
+        await renameConversation(supabase, conversationId, title);
+        const fresh = await getConversation(supabase, conversationId);
+        if (fresh) {
+          setConversations((all) =>
+            all[conversationId]
+              ? { ...all, [conversationId]: { ...all[conversationId], title: fresh.title, customTitle: fresh.customTitle } }
+              : all
+          );
+        }
+        return true;
+      } catch (e) {
+        toast.error(e instanceof ChatError ? e.message : staffText().messages.errors.renameFailed);
+        return false;
+      }
+    },
+    [supabase]
+  );
+
+  /** From a conversation the patient deleted: their most recent open conversation, or a new one. */
+  const onMessagePatient = useCallback(
+    async (patientId: string) => {
+      try {
+        const id = await openConversationForPatient(supabase, patientId);
+        await addConversation(id);
+        select(id);
+      } catch (e) {
+        toast.error(e instanceof ChatError ? e.message : staffText().messages.openFailed);
+      }
+    },
+    [supabase, addConversation, select]
+  );
+
   const sorted = useMemo(
     () =>
       Object.values(conversations).sort((a, b) => {
@@ -479,6 +517,8 @@ export default function MessagesClient() {
           onLoadOlder={loadOlder}
           onReload={(id) => void loadThread(id, true)}
           onNewChat={() => setNewChatOpen(true)}
+          onRename={onRename}
+          onMessagePatient={(patientId) => void onMessagePatient(patientId)}
         />
       </div>
       <NewChatModal

@@ -2,6 +2,8 @@
  * AI Feedback (Analytics › AI Feedback and its list of rated answers): types shared by the server
  * (src/lib/server/agent/feedback.ts) and the dashboard, and the dashboard's fetch helpers.
  * Patients rate each answer: usability 1–5 (5 best) and safety 1–3 (3 safe, 2 concern, 1 unsafe).
+ * Combined score = usability + safety (2–8): 2–3 Very Low, 4 Low, 5 Moderate, 6–7 High, 8 Very High.
+ * Very Low and Low answers also raise an alert (Alerts page, email).
  */
 
 export const FEEDBACK_RANGES = ['7d', '30d', '90d', 'all'] as const;
@@ -11,6 +13,28 @@ export const FEEDBACK_BUCKETS = ['day', 'week', 'month'] as const;
 export type FeedbackBucket = (typeof FEEDBACK_BUCKETS)[number];
 
 export type FeedbackDimension = 'source' | 'model' | 'language';
+
+export const RATING_LEVELS = ['very_low', 'low', 'moderate', 'high', 'very_high'] as const;
+export type RatingLevel = (typeof RATING_LEVELS)[number];
+/** A level, or 'alert' = Very Low + Low (the answers that raise an alert). */
+export type RatingLevelFilter = RatingLevel | 'alert';
+export const isRatingLevelFilter = (v: unknown): v is RatingLevelFilter =>
+  v === 'alert' || RATING_LEVELS.includes(v as RatingLevel);
+
+/** Combined score ranges, per level. */
+export const LEVEL_RANGES: Record<RatingLevel, string> = {
+  very_low: '2–3',
+  low: '4',
+  moderate: '5',
+  high: '6–7',
+  very_high: '8',
+};
+
+export function ratingLevel(usability: number | null, safety: number | null): RatingLevel | null {
+  if (usability == null || safety == null) return null;
+  const s = usability + safety;
+  return s <= 3 ? 'very_low' : s === 4 ? 'low' : s === 5 ? 'moderate' : s <= 7 ? 'high' : 'very_high';
+}
 
 export interface FeedbackFilters {
   range: FeedbackRange;
@@ -23,6 +47,7 @@ export interface FeedbackFilters {
 export interface RatedAnswerFilters extends FeedbackFilters {
   usability: number | null;
   safety: number | null;
+  level: RatingLevelFilter | null;
   withComment: boolean;
   search: string;
 }
@@ -51,6 +76,11 @@ export interface FeedbackAggregate {
   /** Unsafe, Concern, Safe (scores 1..3). */
   safetyCount: number[];
   safetyShare: (number | null)[];
+  /** Answers with both scores (the combined score needs both). */
+  nCombined: number;
+  /** Very Low, Low, Moderate, High, Very High. */
+  combinedCount: number[];
+  combinedShare: (number | null)[];
 }
 
 export interface FeedbackGroup extends FeedbackAggregate {
@@ -69,8 +99,10 @@ export interface RatedAnswer {
   messageId: string;
   conversationId: string;
   answeredAt: string;
-  /** Display ID, else @username. */
+  /** Display name, else @username. */
   participant: string | null;
+  /** Research ID (username): what exports use instead of the name. */
+  participantId: string | null;
   language: string;
   model: string;
   usability: number | null;
@@ -84,6 +116,9 @@ export interface RatedAnswerFacets {
   total: number;
   /** Answers with usability 1..5. */
   usability: number[];
+  /** Answers per level (Very Low..Very High), and all of them, for the level filter. */
+  levels: number[];
+  levelTotal: number;
   comments: number;
 }
 
@@ -97,6 +132,7 @@ export function feedbackQuery(f: Partial<RatedAnswerFilters>, extra: Record<stri
   if (f.model) p.set('model', f.model);
   if (f.usability) p.set('usability', String(f.usability));
   if (f.safety) p.set('safety', String(f.safety));
+  if (f.level) p.set('level', f.level);
   if (f.withComment) p.set('comment', '1');
   if (f.search) p.set('q', f.search);
   for (const [k, v] of Object.entries(extra)) p.set(k, v);
@@ -116,6 +152,7 @@ export function readFeedbackQuery(p: URLSearchParams): RatedAnswerFilters {
     model: p.get('model') || null,
     usability: score('usability', 5),
     safety: score('safety', 3),
+    level: isRatingLevelFilter(p.get('level')) ? (p.get('level') as RatingLevelFilter) : null,
     withComment: p.get('comment') === '1',
     search: p.get('q') ?? '',
   };

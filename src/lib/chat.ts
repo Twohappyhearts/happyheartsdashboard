@@ -13,10 +13,13 @@ import { staffText } from '@/lib/i18n/staff';
 
 export const MAX_MESSAGE_LENGTH = 4000;
 export const PAGE_SIZE = 30;
-const COLUMNS = 'id, conversation_id, sender_id, sender_role, content, created_at, edited_at, deleted_at, deleted_by_role, purged_at';
+const COLUMNS =
+  'id, conversation_id, sender_id, sender_role, content, created_at, edited_at, deleted_at, deleted_by_role, purged_at, edit_count';
 
-/** The sender may edit a message for this long after sending (checked again by the database). */
+/** The sender may edit a message for this long after sending (checked again by the database)... */
 export const EDIT_WINDOW_MS = 15 * 60 * 1000;
+/** ...at most this many times. */
+export const MAX_EDITS = 10;
 export const MAX_REASON_LENGTH = 500;
 
 export type SendState = 'sent' | 'pending' | 'failed';
@@ -37,6 +40,8 @@ export interface ChatMessage {
   deletedByRole: 'user' | 'team' | null;
   /** Its text was erased from the history too (Admin). */
   purged: boolean;
+  /** Times the sender edited it (at most MAX_EDITS). */
+  editCount: number;
 }
 
 export type RevisionAction = 'edit' | 'delete' | 'restore' | 'purge';
@@ -60,9 +65,21 @@ export interface Patient {
   username: string;
 }
 
+/**
+ * One conversation with a patient. A patient can have several (by topic); the whole research
+ * team sees and answers all of them. A conversation the patient deleted is still listed here,
+ * read-only.
+ */
 export interface ConversationSummary {
   id: string;
   patient: Patient;
+  /** Its name, else the start of its first message; '' while it has no message. */
+  title: string;
+  /** Named by the patient or the team. */
+  customTitle: boolean;
+  createdAt: string;
+  /** The patient deleted it: no one can write in it any more. */
+  deletedAt: string | null;
   lastMessageAt: string | null;
   lastMessage: ChatMessage | null;
 }
@@ -96,6 +113,7 @@ export function toMessage(r: Row, state: SendState = 'sent'): ChatMessage {
     deletedAt: (r.deleted_at as string | null) ?? null,
     deletedByRole: r.deleted_by_role === 'user' || r.deleted_by_role === 'team' ? r.deleted_by_role : null,
     purged: !!r.purged_at,
+    editCount: Number(r.edit_count ?? 0),
   };
 }
 
@@ -106,6 +124,7 @@ export function canEdit(m: ChatMessage, myId: string | null, now = Date.now()) {
     m.senderId === myId &&
     m.state === 'sent' &&
     !m.deletedAt &&
+    m.editCount < MAX_EDITS &&
     now - Date.parse(m.createdAt) < EDIT_WINDOW_MS
   );
 }
@@ -131,6 +150,8 @@ function pgError(e: { code?: string; message?: string } | null, fallback: string
   if (e.code === 'HC002') return new ChatError(E().alreadyDeleted, e.code);
   if (e.code === 'HC003') return new ChatError(E().erased, e.code);
   if (e.code === 'HC004') return new ChatError(E().reasonNeeded(MAX_REASON_LENGTH), e.code);
+  if (e.code === 'HC006') return new ChatError(E().editLimit(MAX_EDITS), e.code);
+  if (e.code === 'HC007') return new ChatError(E().conversationDeleted, e.code);
   return new ChatError(`${fallback}: ${e.message ?? E().unknown}`, e.code);
 }
 
@@ -143,55 +164,45 @@ function toPatient(raw: unknown, fallbackId: string): Patient {
   };
 }
 
-export async function listConversations(supabase: SupabaseClient): Promise<ConversationSummary[]> {
-  const { data, error } = await supabase
-    .from('conversations')
-    .select('id, patient_id, last_message_at, patient:profiles(id, full_name, username)')
-    .order('last_message_at', { ascending: false, nullsFirst: false })
-    .limit(500);
-  if (error) throw pgError(error, E().loadConversations);
-
-  const rows = (data ?? []) as Row[];
-  const previews = await Promise.all(
-    rows.map(async (r) => {
-      const { data: last } = await supabase
-        .from('chat_messages')
-        .select(COLUMNS)
-        .eq('conversation_id', r.id as string)
-        .order('created_at', { ascending: false })
-        .order('id', { ascending: false })
-        .limit(1)
-        .maybeSingle();
-      return last ? toMessage(last as Row) : null;
-    })
-  );
-
-  return rows.map((r, i) => ({
+function toSummary(r: Row): ConversationSummary {
+  const last = r.last_message as Row | null;
+  return {
     id: String(r.id),
-    patient: toPatient(r.patient, String(r.patient_id)),
-    lastMessageAt: (r.last_message_at as string | null) ?? previews[i]?.createdAt ?? null,
-    lastMessage: previews[i],
-  }));
+    patient: {
+      id: String(r.patient_id),
+      fullName: ((r.full_name as string) ?? '').trim(),
+      username: (r.username as string) ?? '',
+    },
+    title: ((r.title as string | null) ?? '').trim(),
+    customTitle: r.custom_title === true,
+    createdAt: String(r.created_at),
+    deletedAt: (r.deleted_at as string | null) ?? null,
+    lastMessageAt: (r.last_message_at as string | null) ?? (last ? String(last.created_at) : null),
+    lastMessage: last ? toMessage(last) : null,
+  };
+}
+
+/** Every conversation (deleted ones too), most recent first, with its title and last message. */
+export async function listConversations(supabase: SupabaseClient): Promise<ConversationSummary[]> {
+  const { data, error } = await supabase.rpc('staff_list_conversations', { p_limit: 500 });
+  if (error) throw pgError(error, E().loadConversations);
+  return ((data ?? []) as Row[]).map(toSummary);
 }
 
 export async function getConversation(
   supabase: SupabaseClient,
   conversationId: string
 ): Promise<ConversationSummary | null> {
-  const { data, error } = await supabase
-    .from('conversations')
-    .select('id, patient_id, last_message_at, patient:profiles(id, full_name, username)')
-    .eq('id', conversationId)
-    .maybeSingle();
+  const { data, error } = await supabase.rpc('staff_list_conversations', { p_conversation_id: conversationId });
   if (error) throw pgError(error, E().loadConversation);
-  if (!data) return null;
-  const r = data as Row;
-  return {
-    id: String(r.id),
-    patient: toPatient(r.patient, String(r.patient_id)),
-    lastMessageAt: (r.last_message_at as string | null) ?? null,
-    lastMessage: null,
-  };
+  const row = ((data ?? []) as Row[])[0];
+  return row ? toSummary(row) : null;
+}
+
+/** Rename a conversation; an empty title goes back to the start of its first message. */
+export async function renameConversation(supabase: SupabaseClient, conversationId: string, title: string): Promise<void> {
+  const { error } = await supabase.rpc('rename_conversation', { p_conversation_id: conversationId, p_title: title.trim() });
+  if (error) throw pgError(error, E().renameFailed);
 }
 
 /** Newest-first keyset pagination on (created_at, id); returned ascending. */

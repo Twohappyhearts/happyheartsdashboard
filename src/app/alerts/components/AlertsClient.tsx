@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation';
 import { toast } from 'sonner';
 import Icon from '@/components/ui/AppIcon';
 import DatePicker from '@/components/ui/DatePicker';
+import Select from '@/components/ui/Select';
 import Badge from '@/components/ui/Badge';
 import EmptyState from '@/components/ui/EmptyState';
 import SlideOver from '@/components/ui/SlideOver';
@@ -14,12 +15,16 @@ import { initials } from '@/contexts/AuthContext';
 import { openConversationForPatient, fetchProfiles, ChatError } from '@/lib/chat';
 import {
   ALERT_FILTERS,
+  ALERT_KINDS,
   AlertError,
+  aiAlertHref,
   getAlert,
+  isAlertKind,
   listAlerts,
   saveAlertNotes,
   setAlertStatus,
   type AlertFilter,
+  type AlertKind,
   type AlertSearch,
   type AlertStatus,
   type AssistanceAlert,
@@ -49,6 +54,32 @@ function timeAgo(iso: string) {
   return T.days(Math.floor(diffH / 24));
 }
 
+/** Label for AI alerts: AI safety (911/988) or a Low / Very Low rating. */
+function KindBadge({ kind }: { kind: AlertKind }) {
+  const T = staffText().alerts;
+  if (kind === 'assistance') return null;
+  const emergency = kind === 'ai_emergency';
+  return (
+    <span
+      className={`inline-flex items-center gap-1 text-[10.5px] font-600 px-1.5 py-0.5 rounded ${
+        emergency ? 'bg-danger/10 text-danger' : 'bg-warning/10 text-warning'
+      }`}
+    >
+      <Icon name={emergency ? 'ShieldExclamationIcon' : 'HandThumbDownIcon'} size={11} variant="outline" />
+      {T.kinds[kind]}
+    </span>
+  );
+}
+
+/** "Usability 1/5 · Safety 2/3 · Very Low (3/8)" for a low-rating alert. */
+function ratingLine(a: AssistanceAlert): string | null {
+  const ai = a.ai;
+  if (a.kind !== 'ai_low_rating' || !ai || ai.usability == null || ai.safety == null) return null;
+  const T = staffText().alerts;
+  const score = ai.score ?? ai.usability + ai.safety;
+  return T.ratingLine(ai.usability, ai.safety, ai.level ? T.levels[ai.level] : '', score);
+}
+
 export default function AlertsClient() {
   const supabase = useMemo(() => createClient(), []);
   const router = useRouter();
@@ -58,6 +89,7 @@ export default function AlertsClient() {
   const fmtOccurred = (iso: string) => formatOccurred(iso, locale);
 
   const [filter, setFilter] = useState<AlertFilter>('open');
+  const [kind, setKind] = useState<AlertKind | 'all'>('all');
   // Search: participant name/username + Occurred date range.
   const [participantInput, setParticipantInput] = useState('');
   const [participant, setParticipant] = useState(''); // debounced
@@ -68,8 +100,6 @@ export default function AlertsClient() {
   const [error, setError] = useState<string | null>(null);
   const [names, setNames] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState<Record<string, boolean>>({});
-  const [editing, setEditing] = useState<{ id: string; draft: string } | null>(null);
-  const [savingNotes, setSavingNotes] = useState(false);
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
   // Detail panel (slides in from the right when a row is clicked).
   const [selected, setSelected] = useState<AssistanceAlert | null>(null);
@@ -82,11 +112,29 @@ export default function AlertsClient() {
     return () => clearTimeout(t);
   }, [participantInput]);
 
+  // Links in notification emails open one kind (/alerts?type=ai_emergency); the notification
+  // history in Settings also opens one alert (&id=…), whatever its status.
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const type = params.get('type');
+    if (isAlertKind(type)) setKind(type);
+    const id = params.get('id');
+    if (id && /^[0-9a-f-]{36}$/i.test(id)) {
+      getAlert(supabase, id)
+        .then((a) => {
+          if (!a) return;
+          setSelected(a);
+          setPanelDraft(a.notes);
+        })
+        .catch(() => {});
+    }
+  }, [supabase]);
+
   const search: AlertSearch = useMemo(
-    () => ({ participant, from: fromDate || undefined, to: toDate || undefined }),
-    [participant, fromDate, toDate]
+    () => ({ participant, from: fromDate || undefined, to: toDate || undefined, kind: kind === 'all' ? undefined : kind }),
+    [participant, fromDate, toDate, kind]
   );
-  const searching = !!(participant || fromDate || toDate);
+  const searching = !!(participant || fromDate || toDate || kind !== 'all');
   const dateRangeInvalid = !!(fromDate && toDate && fromDate > toDate);
 
   const clearSearch = () => {
@@ -94,6 +142,7 @@ export default function AlertsClient() {
     setParticipant('');
     setFromDate('');
     setToDate('');
+    setKind('all');
   };
   const namesRef = useRef(names);
   namesRef.current = names;
@@ -215,25 +264,6 @@ export default function AlertsClient() {
           : T.reopened
     );
 
-  const saveNotes = async () => {
-    if (!editing) return;
-    if (editing.draft.length > NOTES_MAX) {
-      toast.error(T.notesTooLong(NOTES_MAX));
-      return;
-    }
-    setSavingNotes(true);
-    try {
-      await saveAlertNotes(supabase, editing.id, editing.draft.trim());
-      toast.success(T.notesSaved);
-      setEditing(null);
-      await load({ silent: true });
-    } catch (e) {
-      toast.error(e instanceof AlertError ? e.message : T.notesFailed);
-    } finally {
-      setSavingNotes(false);
-    }
-  };
-
   const openChat = (a: AssistanceAlert) =>
     run(
       a.id,
@@ -303,10 +333,7 @@ export default function AlertsClient() {
         {ALERT_FILTERS.map((f) => (
           <button
             key={`filter-${f}`}
-            onClick={() => {
-              setEditing(null);
-              setFilter(f);
-            }}
+            onClick={() => setFilter(f)}
             className={`
               px-3 py-1.5 rounded-md text-[12px] font-500 transition-all duration-150
               ${filter === f ? 'bg-card text-foreground shadow-card' : 'text-muted-foreground hover:text-foreground'}
@@ -341,6 +368,21 @@ export default function AlertsClient() {
             onChange={(e) => setParticipantInput(e.target.value)}
             placeholder={T.searchPlaceholder}
             className="w-full pl-8 pr-3 py-2 border border-border rounded-lg text-[13px] text-foreground bg-card placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-ring"
+          />
+        </div>
+        <div>
+          <label htmlFor="alert-type" className="block text-[11px] font-600 text-muted-foreground uppercase tracking-wider mb-1">
+            {T.type}
+          </label>
+          <Select
+            id="alert-type"
+            value={kind}
+            onValueChange={(v) => setKind(isAlertKind(v) ? v : 'all')}
+            options={[
+              { value: 'all', label: T.kinds.all },
+              ...ALERT_KINDS.map((k) => ({ value: k, label: T.kinds[k] })),
+            ]}
+            className="w-[190px]"
           />
         </div>
         <div>
@@ -396,7 +438,7 @@ export default function AlertsClient() {
                   <th
                     key={h}
                     className={`text-left px-5 py-3 text-[11px] font-600 text-muted-foreground uppercase tracking-wider ${
-                      h === 'message' ? 'w-[30%]' : h === 'notes' ? 'w-[24%]' : h === 'actions' ? 'sticky-actions' : ''
+                      h === 'message' ? 'w-[30%]' : h === 'notes' ? 'w-[24%]' : ''
                     }`}
                   >
                     {T.columns[h]}
@@ -446,13 +488,12 @@ export default function AlertsClient() {
               ) : (
                 rows.map((a) => {
                   const isBusy = !!busy[a.id];
-                  const isEditing = editing?.id === a.id;
                   const long = a.message.length > 160;
                   const showFull = expanded[a.id];
                   return (
                     <tr
                       key={a.id}
-                      onClick={() => !isEditing && openDetail(a)}
+                      onClick={() => openDetail(a)}
                       className={`border-b border-border last:border-0 align-top cursor-pointer transition-colors ${
                         a.status === 'NEW'
                           ? 'bg-danger/[0.03] hover:bg-danger/[0.07]'
@@ -475,6 +516,12 @@ export default function AlertsClient() {
 
                       {/* Message */}
                       <td className="px-5 py-4">
+                        {a.kind !== 'assistance' && (
+                          <div className="flex flex-wrap items-center gap-2 mb-1.5">
+                            <KindBadge kind={a.kind} />
+                            {ratingLine(a) && <span className="text-[11.5px] text-secondary-foreground">{ratingLine(a)}</span>}
+                          </div>
+                        )}
                         <p
                           className={`text-[13px] text-foreground whitespace-pre-wrap break-words ${
                             long && !showFull ? 'line-clamp-3' : ''
@@ -482,17 +529,33 @@ export default function AlertsClient() {
                         >
                           {a.message}
                         </p>
-                        {long && (
-                          <button
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              setExpanded((x) => ({ ...x, [a.id]: !showFull }));
-                            }}
-                            className="text-[11px] font-600 text-primary hover:underline mt-1"
-                          >
-                            {showFull ? T.showLess : T.showMore}
-                          </button>
+                        {a.ai?.comment && (
+                          <p className="text-[12px] text-secondary-foreground italic mt-1 line-clamp-2">“{a.ai.comment}”</p>
                         )}
+                        <div className="flex items-center gap-3 mt-1">
+                          {long && (
+                            <button
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setExpanded((x) => ({ ...x, [a.id]: !showFull }));
+                              }}
+                              className="text-[11px] font-600 text-primary hover:underline"
+                            >
+                              {showFull ? T.showLess : T.showMore}
+                            </button>
+                          )}
+                          {aiAlertHref(a.ai) && (
+                            <button
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                router.push(aiAlertHref(a.ai)!);
+                              }}
+                              className="text-[11px] font-600 text-primary hover:underline"
+                            >
+                              {T.viewAnswer}
+                            </button>
+                          )}
+                        </div>
                       </td>
 
                       {/* Status */}
@@ -513,46 +576,8 @@ export default function AlertsClient() {
                       </td>
 
                       {/* Notes */}
-                      <td className="px-5 py-4" onClick={(e) => isEditing && e.stopPropagation()}>
-                        {isEditing ? (
-                          <div className="space-y-2">
-                            <textarea
-                              autoFocus
-                              value={editing.draft}
-                              onChange={(e) => setEditing({ id: a.id, draft: e.target.value })}
-                              onKeyDown={(e) => {
-                                if (e.key === 'Escape') setEditing(null);
-                                if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) void saveNotes();
-                              }}
-                              rows={4}
-                              placeholder={T.notesPlaceholder}
-                              className="w-full px-2.5 py-2 border border-border rounded-lg text-[12.5px] text-foreground bg-background placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-ring resize-y"
-                            />
-                            <div className="flex items-center gap-2">
-                              <button
-                                onClick={() => void saveNotes()}
-                                disabled={savingNotes}
-                                className="px-2.5 py-1 bg-primary text-primary-foreground rounded-md text-[11.5px] font-600 hover:opacity-90 disabled:opacity-60"
-                              >
-                                {savingNotes ? T.saving : T.save}
-                              </button>
-                              <button
-                                onClick={() => setEditing(null)}
-                                disabled={savingNotes}
-                                className="px-2.5 py-1 border border-border rounded-md text-[11.5px] font-500 text-foreground hover:bg-muted"
-                              >
-                                {T.cancel}
-                              </button>
-                              <span
-                                className={`ml-auto text-[10.5px] tabular-nums ${
-                                  editing.draft.length > NOTES_MAX ? 'text-danger font-600' : 'text-muted-foreground'
-                                }`}
-                              >
-                                {editing.draft.length}/{NOTES_MAX}
-                              </span>
-                            </div>
-                          </div>
-                        ) : a.notes ? (
+                      <td className="px-5 py-4">
+                        {a.notes ? (
                           <div>
                             <p className="text-[12.5px] text-foreground whitespace-pre-wrap break-words line-clamp-4">
                               {a.notes}
@@ -569,16 +594,7 @@ export default function AlertsClient() {
                       </td>
 
                       {/* Actions */}
-                      <td
-                        className={`sticky-actions px-5 py-4 ${
-                          a.status === 'NEW'
-                            ? '[--sticky-bg:color-mix(in_srgb,var(--danger)_3%,var(--card))] [--sticky-hover-bg:color-mix(in_srgb,var(--danger)_7%,var(--card))]'
-                            : a.status === 'ACK'
-                              ? '[--sticky-bg:color-mix(in_srgb,var(--warning)_3%,var(--card))] [--sticky-hover-bg:color-mix(in_srgb,var(--warning)_7%,var(--card))]'
-                              : '[--sticky-hover-bg:color-mix(in_srgb,var(--muted)_40%,var(--card))]'
-                        }`}
-                        onClick={(e) => e.stopPropagation()}
-                      >
+                      <td className="px-5 py-4" onClick={(e) => e.stopPropagation()}>
                         <div className="flex flex-wrap items-center gap-1.5">
                           {a.status === 'NEW' && (
                             <button
@@ -610,29 +626,6 @@ export default function AlertsClient() {
                               {T.reopen}
                             </button>
                           )}
-                          <button
-                            onClick={() => openDetail(a)}
-                            title={T.viewHint}
-                            className="p-1.5 rounded-md text-muted-foreground hover:bg-muted hover:text-foreground"
-                          >
-                            <Icon name="ChatBubbleLeftEllipsisIcon" size={15} variant="outline" />
-                          </button>
-                          <button
-                            onClick={() => setEditing({ id: a.id, draft: a.notes })}
-                            disabled={isBusy || isEditing}
-                            title={T.editNotes}
-                            className="p-1.5 rounded-md text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-40"
-                          >
-                            <Icon name="PencilSquareIcon" size={15} variant="outline" />
-                          </button>
-                          <button
-                            onClick={() => void openChat(a)}
-                            disabled={isBusy}
-                            title={T.openChatWith(a.patientName)}
-                            className="p-1.5 rounded-md text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-40"
-                          >
-                            <Icon name="ChatBubbleLeftRightIcon" size={15} variant="outline" />
-                          </button>
                         </div>
                       </td>
                     </tr>
@@ -693,10 +686,11 @@ export default function AlertsClient() {
         {selected && (
           <div className="space-y-5">
             {/* Status */}
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-2 flex-wrap">
               {selected.status === 'NEW' && <Badge variant="new" label={T.status.NEW} />}
               {selected.status === 'ACK' && <Badge variant="ack" label={T.status.ACK} />}
               {selected.status === 'RESOLVED' && <Badge variant="resolved" label={T.status.RESOLVED} />}
+              <KindBadge kind={selected.kind} />
             </div>
 
             {/* Patient info */}
@@ -748,15 +742,38 @@ export default function AlertsClient() {
               </ul>
             </div>
 
-            {/* Full message */}
+            {/* Full message (AI alerts: the question the answer replied to) */}
             <div>
-              <p className="text-[11px] font-600 text-muted-foreground uppercase tracking-wider mb-2">{T.patientMessage}</p>
+              <p className="text-[11px] font-600 text-muted-foreground uppercase tracking-wider mb-2">
+                {selected.kind === 'assistance' ? T.patientMessage : T.aiQuestion}
+              </p>
               <div className="p-4 bg-muted/30 rounded-lg border border-border">
                 <p className="text-[13px] text-foreground leading-relaxed whitespace-pre-wrap break-words">
                   {selected.message}
                 </p>
               </div>
             </div>
+
+            {selected.kind !== 'assistance' && (
+              <div className="space-y-2">
+                {ratingLine(selected) && <p className="text-[13px] text-foreground">{ratingLine(selected)}</p>}
+                {selected.ai?.comment && (
+                  <div>
+                    <p className="text-[11px] font-600 text-muted-foreground uppercase tracking-wider mb-1">{T.aiComment}</p>
+                    <p className="text-[13px] text-foreground whitespace-pre-wrap break-words">{selected.ai.comment}</p>
+                  </div>
+                )}
+                {aiAlertHref(selected.ai) && (
+                  <button
+                    onClick={() => router.push(aiAlertHref(selected.ai)!)}
+                    className="flex items-center gap-1.5 px-3 py-1.5 border border-border rounded-lg text-[12px] font-500 text-foreground hover:bg-muted transition-colors duration-150"
+                  >
+                    <Icon name="SparklesIcon" size={13} variant="outline" />
+                    {T.viewAnswer}
+                  </button>
+                )}
+              </div>
+            )}
 
             {/* Notes */}
             <div>
