@@ -149,7 +149,7 @@ export default function IndividualAnalytics({ refreshKey, onLoaded, onExportRead
       downloadCsv(
         `patient-activity-${who}-${todayStamp()}.csv`,
         [
-          'Patient', 'Username', 'Session', 'Group ID', 'Opened', 'Visits', 'Time on page (s)', 'Video played',
+          'Patient', 'Participant ID', 'Session', 'Group ID', 'Opened', 'Visits', 'Time on page (s)', 'Video played',
           'Video watch time (s)', 'Watched >=80%', 'Audio played', 'Audio listen time (s)', 'Infographic opened',
           'Infographic time (s)', 'Notes read', 'Notes reading time (s)', 'Quiz started', 'Quiz finished',
           'Completed', 'Completed at', 'Last opened',

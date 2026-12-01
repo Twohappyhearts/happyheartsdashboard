@@ -45,7 +45,7 @@ export async function POST(request: Request) {
     const phone = cleanPhone(body.phone);
 
     if (!ROLES.includes(role)) throw new ApiError(400, 'Choose a valid role.');
-    if (isPatient && !USERNAME_RE.test(username)) throw new ApiError(400, 'Username must be 3–20 letters or numbers.');
+    if (isPatient && !USERNAME_RE.test(username)) throw new ApiError(400, 'Participant ID must be 3–20 letters or numbers.');
     if (!EMAIL_RE.test(email) || email.length > 254) throw new ApiError(400, 'Enter a valid email address.');
     const pwProblem = invite ? null : passwordProblem(password);
     if (pwProblem) throw new ApiError(400, pwProblem);
@@ -54,7 +54,7 @@ export async function POST(request: Request) {
 
     const admin = createAdminClient();
     if (isPatient && (await usernameTaken(admin, username))) {
-      throw new ApiError(409, `The username “${username}” is already taken.`);
+      throw new ApiError(409, `The Participant ID “${username}” is already taken.`);
     }
 
     const { data, error } = await admin.auth.admin.createUser({
@@ -87,7 +87,7 @@ export async function POST(request: Request) {
     if (provErr) {
       // Roll back the half-created login so the form can simply be retried.
       await admin.auth.admin.deleteUser(data.user.id).catch(() => undefined);
-      if (provErr.code === '23505') throw new ApiError(409, `The username “${username}” is already taken.`);
+      if (provErr.code === '23505') throw new ApiError(409, `The Participant ID “${username}” is already taken.`);
       throw new ApiError(400, `Could not finish creating the account: ${provErr.message}`);
     }
     if (phone) {
