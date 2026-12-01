@@ -496,7 +496,7 @@ export default function SurveyManagementClient() {
             {isValidRedcapUrl && (
               <div className="mt-2 p-2.5 bg-success/5 border border-success/20 rounded-lg">
                 <p className="text-[11px] text-success font-500">{T.urlValid}</p>
-                <p className="text-[10px] text-muted-foreground font-mono mt-0.5 truncate">{redcapUrlVal.trim()}&participant_code=<em>username</em></p>
+                <p className="text-[10px] text-muted-foreground font-mono mt-0.5 truncate">{redcapUrlVal.trim()}&participant_code=<em>Participant ID</em></p>
               </div>
             )}
           </div>

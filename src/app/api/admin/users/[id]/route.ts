@@ -85,11 +85,11 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
     const oldUsername = (profile.username as string | null) ?? null;
     if (finalRole === 'patient') {
       const requested = body.username !== undefined ? String(body.username ?? '').trim() : oldUsername ?? '';
-      if (!requested) throw new ApiError(400, 'Enter a username for this patient.');
+      if (!requested) throw new ApiError(400, 'Enter a Participant ID for this patient.');
       if (requested !== oldUsername) {
-        if (!USERNAME_RE.test(requested)) throw new ApiError(400, 'Username must be 3–20 letters or numbers.');
+        if (!USERNAME_RE.test(requested)) throw new ApiError(400, 'Participant ID must be 3–20 letters or numbers.');
         if (await usernameTaken(admin, requested, id)) {
-          throw new ApiError(409, `The username “${requested}” is already taken.`);
+          throw new ApiError(409, `The Participant ID “${requested}” is already taken.`);
         }
         profileUpdate.username = requested;
       }

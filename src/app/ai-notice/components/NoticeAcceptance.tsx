@@ -105,7 +105,7 @@ export default function NoticeAcceptance() {
   const exportCsv = () =>
     downloadCsv(
       `ai-notice-${todayStamp()}.csv`,
-      ['Username', 'Name', 'Status', 'Notice version', 'Terms of Use version', 'Accepted at'],
+      ['Participant ID', 'Name', 'Status', 'Notice version', 'Terms of Use version', 'Accepted at'],
       rows.map((r) => [
         r.username,
         r.fullName,
