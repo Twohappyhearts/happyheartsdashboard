@@ -14,13 +14,16 @@ import {
   type RatedAnswerFacets,
   type RatedAnswerFilters,
   isRatingLevelFilter,
+  isThumbFilter,
   ratingLevel,
 } from '@/lib/ai-feedback';
+import { ANSWER_REASONS, cleanReasons, isAnswerReason, isThumb } from '@/lib/answer-ratings';
 
 /**
  * AI Feedback (Analytics › AI Feedback and its list of rated answers): patients' ratings of the
- * assistant's answers. The numbers are computed in the database (staff_ai_feedback_stats and
- * friends, migration 20261125000100_ai_feedback_stats.sql); only aggregates leave for the
+ * assistant's answers (👍 / 👎 with reasons, and the trial scores). The numbers are computed in
+ * the database (staff_ai_feedback_stats and friends, migrations 20261125000100_ai_feedback_stats
+ * and 20261201120000_answer_thumbs); only aggregates leave for the
  * statistics. The list of rated answers shows patients' questions, answers and comments, so
  * every list or export request is written to audit_log first (no record, no data).
  */
@@ -61,6 +64,20 @@ function level(params: URLSearchParams) {
   return v;
 }
 
+function thumb(params: URLSearchParams) {
+  const v = params.get('thumb');
+  if (v == null || v === '' || v === 'all') return null;
+  if (!isThumbFilter(v)) throw new ApiError(400, 'Invalid request.');
+  return v;
+}
+
+function reason(params: URLSearchParams) {
+  const v = params.get('reason');
+  if (v == null || v === '' || v === 'all') return null;
+  if (!isAnswerReason(v)) throw new ApiError(400, 'Invalid request.');
+  return v;
+}
+
 export function parseFeedbackFilters(params: URLSearchParams): FeedbackFilters {
   const range = (params.get('range') ?? '30d') as FeedbackRange;
   if (!FEEDBACK_RANGES.includes(range)) throw new ApiError(400, 'Invalid request.');
@@ -73,6 +90,8 @@ export function parseRatedAnswerFilters(params: URLSearchParams): RatedAnswerFil
     usability: score(params, 'usability', 5),
     safety: score(params, 'safety', 3),
     level: level(params),
+    thumb: thumb(params),
+    reason: reason(params),
     withComment: params.get('comment') === '1',
     search: (params.get('q') ?? '').trim().slice(0, 100),
   };
@@ -110,6 +129,14 @@ function toAggregate(r: Row | null | undefined): FeedbackAggregate {
     nCombined: Number(r?.n_c ?? 0),
     combinedCount: nums(r?.c_count, 5),
     combinedShare: shares(r?.c_share, 5),
+    nThumbs: Number(r?.n_t ?? 0),
+    thumbsUp: Number(r?.t_up ?? 0),
+    thumbsDown: Number(r?.t_down ?? 0),
+    thumbRaters: Number(r?.thumb_raters ?? 0),
+    upShare: num(r?.up_share),
+    reasonCount: nums(r?.r_count, ANSWER_REASONS.length),
+    reasonShare: shares(r?.r_share, ANSWER_REASONS.length),
+    nTrial: Number(r?.n_trial ?? 0),
   };
 }
 
@@ -166,6 +193,8 @@ function rpcArgs(f: RatedAnswerFilters) {
     p_with_comment: f.withComment,
     p_search: f.search || null,
     p_level: f.level,
+    p_thumb: f.thumb,
+    p_reason: f.reason,
   };
 }
 
@@ -177,6 +206,8 @@ const toAnswer = (r: Row): RatedAnswer => ({
   participantId: (r.username as string | null) || null,
   language: r.language as string,
   model: r.model as string,
+  thumb: isThumb(r.thumb) ? r.thumb : null,
+  reasons: Array.isArray(r.reasons) ? cleanReasons(r.reasons) : [],
   usability: num(r.usability),
   safety: num(r.safety),
   comment: (r.comment as string | null) ?? null,
@@ -227,11 +258,16 @@ export async function listRatedAnswers(
     answers: rows.map(toAnswer),
     next: ((list.data ?? []) as Row[]).length > limit && last ? `${last.answered_at}|${last.message_id}` : null,
     facets: {
+      matching: Number(f.matching ?? 0),
       total: Number(f.total ?? 0),
       usability: nums(f.usability, 5),
       levels: nums(f.levels, 5),
       levelTotal: Number(f.level_total ?? 0),
       comments: Number(f.comments ?? 0),
+      thumbs: nums(f.thumbs, 3),
+      thumbTotal: Number(f.thumb_total ?? 0),
+      reasons: nums(f.reasons, ANSWER_REASONS.length),
+      reasonTotal: Number(f.reason_total ?? 0),
     },
   };
 }
@@ -266,15 +302,18 @@ export async function exportRatedAnswers(admin: SupabaseClient, caller: StaffCal
     before = { at: last.answered_at as string, id: last.message_id as string };
   }
   await recordAccess(admin, caller, 'ai_feedback.answers.export', filters, rows);
+  // Thumb: up / down / empty (trial rating). Reasons: codes (src/lib/answer-ratings.ts), "; ".
   const header = [
-    'Answered at (UTC)', 'Participant ID', 'Language', 'Model', 'Usability (1-5)', 'Safety (1-3)',
-    'Combined (2-8)', 'Level', 'Comment', 'Question', 'Answer', 'Conversation ID', 'Answer ID',
+    'Answered at (UTC)', 'Participant ID', 'Language', 'Model', 'Thumb', 'Reasons', 'Usability (1-5)',
+    'Safety (1-3)', 'Combined (2-8)', 'Level', 'Comment', 'Question', 'Answer', 'Conversation ID',
+    'Answer ID',
   ];
   const LEVEL_NAMES = { very_low: 'Very Low', low: 'Low', moderate: 'Moderate', high: 'High', very_high: 'Very High' };
   const lines = rows.map(toAnswer).map((a) => {
     const lvl = ratingLevel(a.usability, a.safety);
     return [
-      a.answeredAt, a.participantId ?? '', a.language, a.model, a.usability ?? '', a.safety ?? '',
+      a.answeredAt, a.participantId ?? '', a.language, a.model, a.thumb ?? '', a.reasons.join('; '),
+      a.usability ?? '', a.safety ?? '',
       a.usability != null && a.safety != null ? a.usability + a.safety : '', lvl ? LEVEL_NAMES[lvl] : '',
       a.comment ?? '', a.question, a.answer, a.conversationId, a.messageId,
     ];

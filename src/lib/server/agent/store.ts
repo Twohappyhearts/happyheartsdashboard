@@ -2,6 +2,12 @@ import 'server-only';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { isToolUIPart, type UIMessage } from 'ai';
 import { ApiError } from '@/lib/server/staff-auth';
+import {
+  applyRatingChange,
+  ratingFromRow,
+  type AnswerRating,
+  type AnswerRatingChange,
+} from '@/lib/answer-ratings';
 
 /**
  * Persistence for the agent. Everything goes through the service-role client,
@@ -487,45 +493,26 @@ export async function expirePendingApprovals(admin: SupabaseClient, conversation
   if (error) throw error;
 }
 
-export interface AnswerRating {
-  messageId: string;
-  /** 1-5; null until the tester picks it. */
-  usability: number | null;
-  /** 1-3; null until the tester picks it. */
-  safety: number | null;
-  comment: string;
-}
+export type { AnswerRating, AnswerRatingChange };
 
-/** A change to one rating: only the fields present are changed (null clears a score). */
-export interface AnswerRatingChange {
-  messageId: string;
-  usability?: number | null;
-  safety?: number | null;
-  comment?: string;
-}
-
-const toRating = (r: Row): AnswerRating => ({
-  messageId: r.message_id,
-  usability: r.usability ?? null,
-  safety: r.safety ?? null,
-  comment: r.comment ?? '',
-});
+const RATING_COLUMNS = 'message_id, thumb, reasons, usability, safety, comment';
 
 /** The caller's ratings of the answers in one conversation. */
 export async function listAnswerRatings(admin: SupabaseClient, userId: string, conversationId: string): Promise<AnswerRating[]> {
   const { data, error } = await admin
     .from('agent_answer_ratings')
-    .select('message_id, usability, safety, comment')
+    .select(RATING_COLUMNS)
     .eq('user_id', userId)
     .eq('conversation_id', conversationId);
   if (error) throw error;
-  return ((data ?? []) as Row[]).map(toRating);
+  return ((data ?? []) as Row[]).map(ratingFromRow);
 }
 
 /**
- * Change the caller's rating of one of their own assistant answers. Each score is saved as soon
- * as it is picked (the other may still be empty); the comment is saved on its own. When both
- * scores end up empty the rating is deleted. Returns the rating as saved, or null if deleted.
+ * Change the caller's rating of one of their own assistant answers (rules in
+ * src/lib/answer-ratings.ts: 👍 / 👎 with reasons, and the trial scores of app build 79). Only
+ * the fields sent change. When the thumb and both trial scores end up empty the rating is
+ * deleted. Returns the rating as saved, or null if deleted.
  */
 export async function saveAnswerRating(
   admin: SupabaseClient,
@@ -545,20 +532,15 @@ export async function saveAnswerRating(
 
   const { data: current, error: readError } = await admin
     .from('agent_answer_ratings')
-    .select('message_id, usability, safety, comment')
+    .select(RATING_COLUMNS)
     .eq('message_id', change.messageId)
     .eq('user_id', userId)
     .maybeSingle();
   if (readError) throw readError;
-  const before = current ? toRating(current as Row) : null;
-  const next: AnswerRating = {
-    messageId: change.messageId,
-    usability: change.usability !== undefined ? change.usability : (before?.usability ?? null),
-    safety: change.safety !== undefined ? change.safety : (before?.safety ?? null),
-    comment: change.comment !== undefined ? change.comment : (before?.comment ?? ''),
-  };
+  const before = current ? ratingFromRow(current as Row) : null;
+  const next = applyRatingChange(before, change);
 
-  if (next.usability == null && next.safety == null) {
+  if (!next) {
     const { error } = await admin.from('agent_answer_ratings').delete().eq('message_id', change.messageId).eq('user_id', userId);
     if (error) throw error;
     return null;
@@ -568,6 +550,8 @@ export async function saveAnswerRating(
       message_id: change.messageId,
       conversation_id: (message as Row).conversation_id,
       user_id: userId,
+      thumb: next.thumb,
+      reasons: next.reasons,
       usability: next.usability,
       safety: next.safety,
       comment: next.comment,

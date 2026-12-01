@@ -11,6 +11,12 @@ import { staffText } from '@/lib/i18n/staff';
 
 export type NotificationKind = 'patient_message' | 'assistance' | 'ai_emergency' | 'ai_low_rating';
 export const NOTIFICATION_KINDS: NotificationKind[] = ['patient_message', 'assistance', 'ai_emergency', 'ai_low_rating'];
+/**
+ * Kinds that are emailed (one switch each in Settings). ai_low_rating (low trial rating or 👎)
+ * is shown on the Alerts page only since migration 20261201120000_answer_thumbs; the old
+ * history still lists its earlier emails.
+ */
+export const EMAILED_KINDS: NotificationKind[] = ['patient_message', 'assistance', 'ai_emergency'];
 
 export interface MyNotificationSettings {
   /** '' = the login email. */

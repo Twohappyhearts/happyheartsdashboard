@@ -22,16 +22,30 @@ import {
   type RatedAnswer,
   type RatedAnswerFacets,
 } from '@/lib/ai-feedback';
+import { ANSWER_REASONS } from '@/lib/answer-ratings';
 import { useStaffT } from '@/lib/i18n/staff/context';
 import type { StaffText } from '@/lib/i18n/staff';
 
 type FeedbackText = StaffText['analytics']['aiFeedback'];
+type RatingText = StaffText['aiRatings'];
 
 const LABEL = 'flex flex-col gap-1 text-[11.5px] font-600 text-muted-foreground';
 const CARD = 'bg-card rounded-xl border border-border shadow-card';
 const PREVIEW_CHARS = 260;
 
-function AnswerCard({ a, T, when, language }: { a: RatedAnswer; T: FeedbackText; when: string; language: string }) {
+function AnswerCard({
+  a,
+  T,
+  R,
+  when,
+  language,
+}: {
+  a: RatedAnswer;
+  T: FeedbackText;
+  R: RatingText;
+  when: string;
+  language: string;
+}) {
   const [open, setOpen] = useState(false);
   const preview = plainPreview(a.answer);
   const long = preview.length > PREVIEW_CHARS || preview.split('\n').length > 3;
@@ -53,6 +67,15 @@ function AnswerCard({ a, T, when, language }: { a: RatedAnswer; T: FeedbackText;
           {when} · {language} · {a.model === 'unknown' ? T.notSet : a.model}
         </p>
         <div className="flex flex-wrap items-center gap-2">
+          {a.thumb && (
+            <span
+              className={`px-2 py-0.5 rounded-md text-[12px] font-600 ${
+                a.thumb === 'up' ? 'bg-success/10 text-success' : 'bg-danger/10 text-danger'
+              }`}
+            >
+              {a.thumb === 'up' ? `👍 ${R.up}` : `👎 ${R.down}`}
+            </span>
+          )}
           {a.usability != null && (
             <span
               className={`px-2 py-0.5 rounded-md text-[12px] font-600 ${
@@ -86,6 +109,15 @@ function AnswerCard({ a, T, when, language }: { a: RatedAnswer; T: FeedbackText;
           </Link>
         </div>
       </div>
+      {a.thumb === 'down' && a.reasons.length > 0 && (
+        <div className="mt-2.5 flex flex-wrap gap-1.5">
+          {a.reasons.map((r) => (
+            <span key={r} className="px-2 py-0.5 rounded-md bg-danger/5 text-danger text-[12px] font-500">
+              {R.reasons[r]}
+            </span>
+          ))}
+        </div>
+      )}
       {a.question && <p className="mt-3 text-[14px] font-600 text-foreground leading-snug whitespace-pre-wrap break-words">{a.question}</p>}
       <p className={`mt-1.5 text-[13px] leading-relaxed text-secondary-foreground whitespace-pre-wrap break-words ${open ? '' : 'line-clamp-3'}`}>
         {preview}
@@ -107,6 +139,7 @@ function AnswerCard({ a, T, when, language }: { a: RatedAnswer; T: FeedbackText;
 export default function RatedAnswersClient() {
   const { t, locale } = useStaffT();
   const T = t.analytics.aiFeedback;
+  const R = t.aiRatings;
   const router = useRouter();
   const params = useSearchParams();
   const filters = readFeedbackQuery(params);
@@ -251,14 +284,14 @@ export default function RatedAnswersClient() {
             {T.answers.title}
             {facets && (
               <span className="ml-2 text-[15px] font-500 text-muted-foreground tabular-nums">
-                {filters.usability ? facets.usability[filters.usability - 1] : facets.total}
+                {facets.matching}
               </span>
             )}
           </h1>
         </div>
         <button
           onClick={doExport}
-          disabled={exporting || !facets?.total}
+          disabled={exporting || !facets?.matching}
           className="flex items-center gap-1.5 px-3 py-2 border border-border rounded-lg text-[12px] font-500 text-foreground hover:bg-muted transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
         >
           <Icon name="ArrowDownTrayIcon" size={13} variant="outline" />
@@ -281,9 +314,9 @@ export default function RatedAnswersClient() {
           </span>
         </label>
         <div className={LABEL}>
-          {T.safety}
+          {T.answers.safetyTrial}
           <Select
-            aria-label={T.safety}
+            aria-label={T.answers.safetyTrial}
             value={filters.safety ? String(filters.safety) : ''}
             onValueChange={(v) => setParams({ safety: v || null })}
             options={[
@@ -330,7 +363,25 @@ export default function RatedAnswersClient() {
       </div>
 
       <div className="flex flex-wrap items-center gap-2">
-        <span className="text-[12.5px] font-600 text-muted-foreground mr-1">{T.usability}</span>
+        <span className="text-[12.5px] font-600 text-muted-foreground mr-1">{T.answers.thumb}</span>
+        {chip(T.answers.chipAll(facets?.thumbTotal ?? 0), filters.thumb == null, () => setParams({ thumb: null }))}
+        {chip(T.answers.chipLevel(`👍 ${R.up}`, facets?.thumbs[0] ?? 0), filters.thumb === 'up', () => setParams({ thumb: 'up' }))}
+        {chip(T.answers.chipLevel(`👎 ${R.down}`, facets?.thumbs[1] ?? 0), filters.thumb === 'down', () => setParams({ thumb: 'down' }))}
+        {chip(T.answers.chipLevel(R.none, facets?.thumbs[2] ?? 0), filters.thumb === 'none', () => setParams({ thumb: 'none' }))}
+      </div>
+
+      <div className="flex flex-wrap items-center gap-2 -mt-1">
+        <span className="text-[12.5px] font-600 text-muted-foreground mr-1">{T.answers.reason}</span>
+        {chip(T.answers.chipAll(facets?.reasonTotal ?? 0), filters.reason == null, () => setParams({ reason: null }))}
+        {ANSWER_REASONS.map((reason, i) =>
+          chip(T.answers.chipLevel(R.reasons[reason], facets?.reasons[i] ?? 0), filters.reason === reason, () =>
+            setParams({ reason })
+          )
+        )}
+      </div>
+
+      <div className="flex flex-wrap items-center gap-2 -mt-1">
+        <span className="text-[12.5px] font-600 text-muted-foreground mr-1">{T.answers.usabilityTrial}</span>
         {chip(T.answers.chipAll(facets?.total ?? 0), filters.usability == null, () => setParams({ usability: null }))}
         {[1, 2, 3, 4, 5].map((score) =>
           chip(T.answers.chipScore(score, facets?.usability[score - 1] ?? 0), filters.usability === score, () =>
@@ -340,7 +391,7 @@ export default function RatedAnswersClient() {
       </div>
 
       <div className="flex flex-wrap items-center gap-2 -mt-1">
-        <span className="text-[12.5px] font-600 text-muted-foreground mr-1">{T.combined}</span>
+        <span className="text-[12.5px] font-600 text-muted-foreground mr-1">{T.answers.combinedTrial}</span>
         {chip(T.answers.chipAll(facets?.levelTotal ?? 0), filters.level == null, () => setParams({ level: null }))}
         {chip(
           T.answers.chipLevel(T.lowOrVeryLowShort, (facets?.levels[0] ?? 0) + (facets?.levels[1] ?? 0)),
@@ -372,7 +423,7 @@ export default function RatedAnswersClient() {
       ) : (
         <div className={`space-y-3 transition-opacity ${loading ? 'opacity-60' : ''}`}>
           {answers.map((a) => (
-            <AnswerCard key={a.messageId} a={a} T={T} when={when(a.answeredAt)} language={languageName(a.language)} />
+            <AnswerCard key={a.messageId} a={a} T={T} R={R} when={when(a.answeredAt)} language={languageName(a.language)} />
           ))}
           {next && (
             <div className="flex justify-center pt-1">

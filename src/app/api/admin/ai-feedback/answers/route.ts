@@ -9,7 +9,7 @@ export const dynamic = 'force-dynamic';
 const STAFF_ONLY = 'Only active Careteam or Admin accounts can view AI feedback.';
 
 /**
- * GET /api/admin/ai-feedback/answers?range=&language=&model=&usability=&safety=&comment=1&q=&before=
+ * GET /api/admin/ai-feedback/answers?range=&language=&model=&thumb=up|down|none&reason=&usability=&safety=&level=&comment=1&q=&before=
  * Rated answers, newest first, with the counts for the filters (Careteam and Admin). Shows
  * patients' questions, answers and comments: each request is recorded in audit_log.
  */

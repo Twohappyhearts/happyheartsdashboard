@@ -9,7 +9,7 @@ import { createClient } from '@/lib/supabase/client';
 import {
   DEFAULT_SETTINGS,
   EMAIL_RE,
-  NOTIFICATION_KINDS,
+  EMAILED_KINDS,
   NotificationError,
   addGroupEmail,
   getMySettings,
@@ -152,7 +152,7 @@ export default function NotificationSettings() {
             <fieldset>
               <legend className="text-[12px] font-600 text-foreground mb-2">{T.kindsLabel}</legend>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                {NOTIFICATION_KINDS.map((k) => {
+                {EMAILED_KINDS.map((k) => {
                   const on = draft.kinds[k];
                   return (
                     <label
@@ -172,6 +172,7 @@ export default function NotificationSettings() {
                   );
                 })}
               </div>
+              <p className="text-[11.5px] text-muted-foreground mt-2">{T.dashboardOnly}</p>
             </fieldset>
 
             <div className="flex items-center justify-end gap-2">

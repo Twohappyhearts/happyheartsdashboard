@@ -1,10 +1,12 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { staffText } from '@/lib/i18n/staff';
+import { isThumb, ratingFromRow, type AnswerRating, type AnswerReason, type Thumb } from '@/lib/answer-ratings';
 
 /**
  * Staff side of alerts (public.assistance_requests): "I need assistance" requests that patients
  * send from the mobile app, and AI alerts the database raises itself (an answer that told a
- * patient to call 911/988, an answer rated Low or Very Low). Staff move them
+ * patient to call 911/988, an answer given 👎 or a Low / Very Low trial rating). AI rating alerts
+ * are not emailed; the other kinds are. Staff move them
  * NEW -> ACK -> RESOLVED. Staff notes live in assistance_request_notes, which only staff can
  * read (RLS).
  */
@@ -31,6 +33,14 @@ export type RatingLevel = 'very_low' | 'low' | 'moderate' | 'high' | 'very_high'
 export interface AiAlertDetails {
   conversationId: string | null;
   messageId: string | null;
+  /** ai_low_rating: the thumb when the alert was raised or last refreshed ('down' = a 👎 alert). */
+  thumb: Thumb | null;
+  /**
+   * ai_low_rating: the patient's rating of the answer as it is now (read when the alert is
+   * shown: the reasons for 👎 usually arrive after the alert). null = the patient has since
+   * removed it; undefined = not looked up (other kinds, or the lookup failed).
+   */
+  current?: AnswerRating | null;
   usability: number | null;
   safety: number | null;
   score: number | null;
@@ -114,6 +124,7 @@ function toDetails(kind: AlertKind, v: unknown): AiAlertDetails | null {
   return {
     conversationId: strOrNull(d.conversation_id),
     messageId: strOrNull(d.message_id),
+    thumb: isThumb(d.thumb) ? d.thumb : null,
     usability: numOrNull(d.usability),
     safety: numOrNull(d.safety),
     score: numOrNull(d.score),
@@ -155,6 +166,33 @@ function toAlert(r: Row): AssistanceAlert {
   };
 }
 
+/** The thumb and reasons to show for a 👎 alert: from the current rating when it was read. */
+export function currentThumb(ai: AiAlertDetails | null): { thumb: Thumb | null; reasons: AnswerReason[] } {
+  if (!ai) return { thumb: null, reasons: [] };
+  if (ai.current === undefined) return { thumb: ai.thumb, reasons: [] };
+  return { thumb: ai.current?.thumb ?? null, reasons: ai.current?.reasons ?? [] };
+}
+
+/**
+ * Adds the current rating to low-rating alerts (staff_alert_ratings, migration
+ * 20261201120000_answer_thumbs). If it cannot be read (e.g. before that migration), the
+ * alerts are shown with what they stored.
+ */
+async function withCurrentRatings(supabase: SupabaseClient, alerts: AssistanceAlert[]): Promise<AssistanceAlert[]> {
+  const ids = [
+    ...new Set(alerts.filter((a) => a.kind === 'ai_low_rating' && a.ai?.messageId).map((a) => a.ai!.messageId!)),
+  ];
+  if (!ids.length) return alerts;
+  const { data, error } = await supabase.rpc('staff_alert_ratings', { p_message_ids: ids });
+  if (error) return alerts;
+  const byId = new Map(((data ?? []) as Row[]).map((r) => [String(r.message_id), ratingFromRow(r)]));
+  return alerts.map((a) =>
+    a.kind === 'ai_low_rating' && a.ai?.messageId
+      ? { ...a, ai: { ...a.ai, current: byId.get(a.ai.messageId) ?? null } }
+      : a,
+  );
+}
+
 function fail(e: { code?: string; message?: string } | null, fallback: string): AlertError {
   if (e?.code === '42501') return new AlertError(staffText().common.noStaffPermission, e.code);
   if (e?.code === '23514') return new AlertError(staffText().alerts.errors.notesTooLong, e.code);
@@ -189,13 +227,13 @@ export async function listAlerts(
       : q.order('created_at', { ascending: false });
   const { data, error } = await ordered.order('id', { ascending: false }).limit(limit);
   if (error) throw fail(error, staffText().alerts.errors.load);
-  return ((data ?? []) as unknown as Row[]).map(toAlert);
+  return withCurrentRatings(supabase, ((data ?? []) as unknown as Row[]).map(toAlert));
 }
 
 export async function getAlert(supabase: SupabaseClient, id: string): Promise<AssistanceAlert | null> {
   const { data, error } = await supabase.from('assistance_requests').select(SELECT).eq('id', id).maybeSingle();
   if (error) throw fail(error, staffText().alerts.errors.loadOne);
-  return data ? toAlert(data as unknown as Row) : null;
+  return data ? (await withCurrentRatings(supabase, [toAlert(data as unknown as Row)]))[0] : null;
 }
 
 function startOfToday(): string {
