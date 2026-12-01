@@ -1,9 +1,13 @@
+import { isAnswerReason, type AnswerReason, type Thumb } from './answer-ratings';
+
 /**
  * AI Feedback (Analytics › AI Feedback and its list of rated answers): types shared by the server
  * (src/lib/server/agent/feedback.ts) and the dashboard, and the dashboard's fetch helpers.
- * Patients rate each answer: usability 1–5 (5 best) and safety 1–3 (3 safe, 2 concern, 1 unsafe).
- * Combined score = usability + safety (2–8): 2–3 Very Low, 4 Low, 5 Moderate, 6–7 High, 8 Very High.
- * Very Low and Low answers also raise an alert (Alerts page, email).
+ * Patients give each answer 👍 or 👎; with 👎 they may pick reasons (src/lib/answer-ratings.ts)
+ * and write a comment. 👎 raises an alert (Alerts page only, no email).
+ * Trial ratings (nursing-student trial, app builds before 👍/👎): usability 1–5 (5 best) and
+ * safety 1–3 (3 safe, 2 concern, 1 unsafe). Combined score = usability + safety (2–8): 2–3 Very
+ * Low, 4 Low, 5 Moderate, 6–7 High, 8 Very High. Very Low and Low also raise an alert.
  */
 
 export const FEEDBACK_RANGES = ['7d', '30d', '90d', 'all'] as const;
@@ -36,6 +40,11 @@ export function ratingLevel(usability: number | null, safety: number | null): Ra
   return s <= 3 ? 'very_low' : s === 4 ? 'low' : s === 5 ? 'moderate' : s <= 7 ? 'high' : 'very_high';
 }
 
+/** List filter for 👍 / 👎: 'none' = no thumb (trial scores only). */
+export const THUMB_FILTERS = ['up', 'down', 'none'] as const;
+export type ThumbFilter = (typeof THUMB_FILTERS)[number];
+export const isThumbFilter = (v: unknown): v is ThumbFilter => THUMB_FILTERS.includes(v as ThumbFilter);
+
 export interface FeedbackFilters {
   range: FeedbackRange;
   /** Patient's app language code, 'unknown' when not set; null = all. */
@@ -48,6 +57,8 @@ export interface RatedAnswerFilters extends FeedbackFilters {
   usability: number | null;
   safety: number | null;
   level: RatingLevelFilter | null;
+  thumb: ThumbFilter | null;
+  reason: AnswerReason | null;
   withComment: boolean;
   search: string;
 }
@@ -81,6 +92,20 @@ export interface FeedbackAggregate {
   /** Very Low, Low, Moderate, High, Very High. */
   combinedCount: number[];
   combinedShare: (number | null)[];
+  /** Answers with 👍 or 👎. */
+  nThumbs: number;
+  thumbsUp: number;
+  thumbsDown: number;
+  /** Patients who gave at least one 👍 or 👎. */
+  thumbRaters: number;
+  /** 👍 / (👍 + 👎); per patient when counting by patient. */
+  upShare: number | null;
+  /** 👎 answers per reason, in ANSWER_REASONS order (several reasons per answer). */
+  reasonCount: number[];
+  /** Share of 👎 answers with each reason (adds up to more than 100%). */
+  reasonShare: (number | null)[];
+  /** Answers with a trial score (usability or safety). */
+  nTrial: number;
 }
 
 export interface FeedbackGroup extends FeedbackAggregate {
@@ -105,6 +130,8 @@ export interface RatedAnswer {
   participantId: string | null;
   language: string;
   model: string;
+  thumb: Thumb | null;
+  reasons: AnswerReason[];
   usability: number | null;
   safety: number | null;
   comment: string | null;
@@ -112,7 +139,10 @@ export interface RatedAnswer {
   answer: string;
 }
 
+/** Counts for the list's filters: each group counts with every other filter but its own. */
 export interface RatedAnswerFacets {
+  /** Answers matching every filter. */
+  matching: number;
   total: number;
   /** Answers with usability 1..5. */
   usability: number[];
@@ -120,6 +150,12 @@ export interface RatedAnswerFacets {
   levels: number[];
   levelTotal: number;
   comments: number;
+  /** 👍, 👎, no thumb; and all of them. */
+  thumbs: number[];
+  thumbTotal: number;
+  /** Answers per reason (ANSWER_REASONS order), and all of them. */
+  reasons: number[];
+  reasonTotal: number;
 }
 
 export class FeedbackError extends Error {}
@@ -133,6 +169,8 @@ export function feedbackQuery(f: Partial<RatedAnswerFilters>, extra: Record<stri
   if (f.usability) p.set('usability', String(f.usability));
   if (f.safety) p.set('safety', String(f.safety));
   if (f.level) p.set('level', f.level);
+  if (f.thumb) p.set('thumb', f.thumb);
+  if (f.reason) p.set('reason', f.reason);
   if (f.withComment) p.set('comment', '1');
   if (f.search) p.set('q', f.search);
   for (const [k, v] of Object.entries(extra)) p.set(k, v);
@@ -153,6 +191,8 @@ export function readFeedbackQuery(p: URLSearchParams): RatedAnswerFilters {
     usability: score('usability', 5),
     safety: score('safety', 3),
     level: isRatingLevelFilter(p.get('level')) ? (p.get('level') as RatingLevelFilter) : null,
+    thumb: isThumbFilter(p.get('thumb')) ? (p.get('thumb') as ThumbFilter) : null,
+    reason: isAnswerReason(p.get('reason')) ? (p.get('reason') as AnswerReason) : null,
     withComment: p.get('comment') === '1',
     search: p.get('q') ?? '',
   };

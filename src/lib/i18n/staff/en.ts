@@ -986,6 +986,24 @@ export const en = {
     unsafe: 'Unsafe',
   },
 
+  /** 👍 / 👎 on AI answers (decision 0008) and the reasons patients can pick with 👎. */
+  aiRatings: {
+    up: 'Thumbs up',
+    down: 'Thumbs down',
+    none: 'No 👍 / 👎',
+    /** Same codes as src/lib/answer-ratings.ts (the app shows them to patients in its own words). */
+    reasons: {
+      incorrect: 'Incorrect or out of date',
+      unhelpful: 'Didn’t answer the question',
+      unclear: 'Hard to understand',
+      not_relevant: 'Not relevant to their situation',
+      unsafe: 'Seems unsafe or worrying',
+      other: 'Other',
+    },
+    /** Marks the usability / safety scores of the earlier rating form. */
+    trial: 'Trial',
+  },
+
   /** Knowledge Base pages (list of knowledge bases, documents of one, chunking, search test). */
   kb: {
     list: {
@@ -1333,7 +1351,7 @@ export const en = {
       all: 'All types',
       assistance: 'Assistance request',
       ai_emergency: 'AI safety (911/988)',
-      ai_low_rating: 'Low AI rating',
+      ai_low_rating: 'Low AI rating or 👎',
     },
     /** Combined AI rating: usability (1–5) + safety (1–3) = 2–8. */
     levels: { very_low: 'Very Low', low: 'Low', moderate: 'Moderate', high: 'High', very_high: 'Very High' },
@@ -1342,6 +1360,8 @@ export const en = {
     viewAnswer: 'View AI answer',
     aiQuestion: 'Participant’s question',
     aiComment: 'Comment',
+    thumbDown: '👎 Thumbs down',
+    aiReasons: 'Reasons',
     searchPlaceholder: 'Search by name or username',
     from: 'From',
     to: 'To',
@@ -1763,6 +1783,22 @@ export const en = {
       coverage: 'Rating coverage',
       ratedOf: (rated: number, answers: number) => `${rated} of ${answers} answers rated`,
       viewAnswers: 'View rated answers →',
+      thumbsRate: 'Thumbs-up rate',
+      thumbsSplit: (up: number, down: number) => `${up} 👍 · ${down} 👎`,
+      thumbsDown: 'Thumbs down',
+      thumbsDownOf: (n: number) => `of ${n} answers with 👍 or 👎`,
+      viewThumbsDown: 'View 👎 answers →',
+      reasonsTitle: 'Why patients gave 👎',
+      reasonsNote: 'Patients can pick several reasons, so the shares add up to more than 100%.',
+      noThumbs: 'No 👍 or 👎 in this period.',
+      noThumbsDown: 'No 👎 in this period.',
+      thumbsOverTime: '👍 / 👎 over time',
+      upRate: '👍 rate',
+      trialOnly: 'Trial scores only',
+      trialTitle: 'Trial ratings',
+      trialNote:
+        'Usability (1–5) and safety (1–3) from the earlier rating form: the nursing-student trial and app builds before 👍 / 👎.',
+      noTrial: 'No trial ratings in this period.',
       usability: 'Usability',
       top2: (pct: number, n: number) => `${pct}% rated 4–5 · n = ${n}`,
       safetyFlags: 'Safety flags',
@@ -1789,7 +1825,14 @@ export const en = {
       compare: 'Compare groups',
       dimensions: { source: 'Answer source', model: 'Model', language: 'Language' },
       sources: { kb_web: 'Knowledge base + trusted websites', kb: 'Knowledge base', web: 'Trusted websites', none: 'No search' },
-      columns: { group: 'Group', answers: 'Answers', rated: 'Rated', avgUsability: 'Avg usability (1–5)', flags: 'Safety flags' },
+      columns: {
+        group: 'Group',
+        answers: 'Answers',
+        rated: 'Rated',
+        upRate: '👍 rate',
+        avgUsability: 'Avg usability (trial, 1–5)',
+        flags: 'Safety flags (trial)',
+      },
       flags: (unsafe: number, concern: number) => `${unsafe} Unsafe · ${concern} Concern`,
       small: 'n < 5',
       noAnswers: 'No AI answers to patients in this period.',
@@ -1805,6 +1848,11 @@ export const en = {
         chipScore: (score: number, n: number) => `${score} · ${n}`,
         chipLevel: (label: string, n: number) => `${label} · ${n}`,
         usabilityScore: (score: number) => `Usability ${score}/5`,
+        thumb: '👍 / 👎',
+        reason: 'Reason',
+        usabilityTrial: 'Usability (trial)',
+        safetyTrial: 'Safety (trial)',
+        combinedTrial: 'Combined (trial)',
         openConversation: 'Open conversation ↗',
         showMore: 'Show more',
         showLess: 'Show less',
@@ -2011,6 +2059,7 @@ export const en = {
       ai_emergency: 'AI safety alerts (911/988)',
       ai_low_rating: 'Low AI ratings (Low or Very Low)',
     } as Record<string, string>,
+    dashboardOnly: 'Low AI ratings and 👎 (thumbs down) are not emailed: they appear on the Alerts page only.',
     save: 'Save',
     saving: 'Saving…',
     reset: 'Undo changes',

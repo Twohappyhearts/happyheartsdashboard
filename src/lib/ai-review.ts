@@ -1,4 +1,5 @@
 import type { AgentHistoryMessage } from '@/lib/agent-chat';
+import type { AnswerReason, Thumb } from '@/lib/answer-ratings';
 
 /**
  * Client helpers for the AI Conversations page (/api/admin/ai-conversations): the research team
@@ -23,12 +24,15 @@ export interface ReviewConversation {
   user: ReviewUser;
 }
 
-/** The owner's rating of one answer (either score may be empty). */
+/** The owner's rating of one answer: 👍 / 👎 (with reasons), and/or the trial scores. */
 export interface ReviewRating {
   messageId: string;
-  /** 1-5, 5 best. */
+  thumb: Thumb | null;
+  /** Why 👎 (empty otherwise). */
+  reasons: AnswerReason[];
+  /** Trial score 1-5, 5 best. */
   usability: number | null;
-  /** 3 safe, 2 concern, 1 unsafe. */
+  /** Trial score: 3 safe, 2 concern, 1 unsafe. */
   safety: number | null;
   comment: string;
 }

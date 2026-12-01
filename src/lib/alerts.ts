@@ -1,10 +1,12 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { staffText } from '@/lib/i18n/staff';
+import { cleanReasons, isThumb, type AnswerReason, type Thumb } from '@/lib/answer-ratings';
 
 /**
  * Staff side of alerts (public.assistance_requests): "I need assistance" requests that patients
  * send from the mobile app, and AI alerts the database raises itself (an answer that told a
- * patient to call 911/988, an answer rated Low or Very Low). Staff move them
+ * patient to call 911/988, an answer given 👎 or a Low / Very Low trial rating). AI rating alerts
+ * are not emailed; the other kinds are. Staff move them
  * NEW -> ACK -> RESOLVED. Staff notes live in assistance_request_notes, which only staff can
  * read (RLS).
  */
@@ -31,6 +33,9 @@ export type RatingLevel = 'very_low' | 'low' | 'moderate' | 'high' | 'very_high'
 export interface AiAlertDetails {
   conversationId: string | null;
   messageId: string | null;
+  /** ai_low_rating: 👍 / 👎 when the alert was last updated, and the reasons for 👎. */
+  thumb: Thumb | null;
+  reasons: AnswerReason[];
   usability: number | null;
   safety: number | null;
   score: number | null;
@@ -114,6 +119,8 @@ function toDetails(kind: AlertKind, v: unknown): AiAlertDetails | null {
   return {
     conversationId: strOrNull(d.conversation_id),
     messageId: strOrNull(d.message_id),
+    thumb: isThumb(d.thumb) ? d.thumb : null,
+    reasons: Array.isArray(d.reasons) ? cleanReasons(d.reasons) : [],
     usability: numOrNull(d.usability),
     safety: numOrNull(d.safety),
     score: numOrNull(d.score),

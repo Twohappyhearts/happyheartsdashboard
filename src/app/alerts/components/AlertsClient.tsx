@@ -54,7 +54,7 @@ function timeAgo(iso: string) {
   return T.days(Math.floor(diffH / 24));
 }
 
-/** Label for AI alerts: AI safety (911/988) or a Low / Very Low rating. */
+/** Label for AI alerts: AI safety (911/988), or 👎 / a Low or Very Low trial rating. */
 function KindBadge({ kind }: { kind: AlertKind }) {
   const T = staffText().alerts;
   if (kind === 'assistance') return null;
@@ -78,6 +78,15 @@ function ratingLine(a: AssistanceAlert): string | null {
   const T = staffText().alerts;
   const score = ai.score ?? ai.usability + ai.safety;
   return T.ratingLine(ai.usability, ai.safety, ai.level ? T.levels[ai.level] : '', score);
+}
+
+/** "👎 Thumbs down · Incorrect or out of date, Hard to understand" for a 👎 alert. */
+function thumbLine(a: AssistanceAlert): string | null {
+  const ai = a.ai;
+  if (a.kind !== 'ai_low_rating' || ai?.thumb !== 'down') return null;
+  const t = staffText();
+  const reasons = ai.reasons.map((r) => t.aiRatings.reasons[r]).join(', ');
+  return reasons ? `${t.alerts.thumbDown} · ${reasons}` : t.alerts.thumbDown;
 }
 
 export default function AlertsClient() {
@@ -519,6 +528,7 @@ export default function AlertsClient() {
                         {a.kind !== 'assistance' && (
                           <div className="flex flex-wrap items-center gap-2 mb-1.5">
                             <KindBadge kind={a.kind} />
+                            {thumbLine(a) && <span className="text-[11.5px] font-600 text-danger">{thumbLine(a)}</span>}
                             {ratingLine(a) && <span className="text-[11.5px] text-secondary-foreground">{ratingLine(a)}</span>}
                           </div>
                         )}
@@ -756,6 +766,23 @@ export default function AlertsClient() {
 
             {selected.kind !== 'assistance' && (
               <div className="space-y-2">
+                {selected.ai?.thumb === 'down' && selected.kind === 'ai_low_rating' && (
+                  <div>
+                    <p className="text-[13px] font-600 text-danger">{T.thumbDown}</p>
+                    {selected.ai.reasons.length > 0 && (
+                      <div className="mt-2">
+                        <p className="text-[11px] font-600 text-muted-foreground uppercase tracking-wider mb-1">{T.aiReasons}</p>
+                        <div className="flex flex-wrap gap-1.5">
+                          {selected.ai.reasons.map((r) => (
+                            <span key={r} className="px-2 py-0.5 rounded-md bg-danger/10 text-danger text-[12px] font-600">
+                              {t.aiRatings.reasons[r]}
+                            </span>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )}
                 {ratingLine(selected) && <p className="text-[13px] text-foreground">{ratingLine(selected)}</p>}
                 {selected.ai?.comment && (
                   <div>

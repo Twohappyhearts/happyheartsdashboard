@@ -10,6 +10,7 @@ import { useStaffT } from '@/lib/i18n/staff/context';
 import AiMessageParts from '@/app/ai-chat/components/AiMessageParts';
 
 type ReviewText = ReturnType<typeof useStaffT>['t']['aiReview'];
+type RatingText = ReturnType<typeof useStaffT>['t']['aiRatings'];
 
 const textOf = (m: UIMessage) =>
   m.parts
@@ -58,7 +59,7 @@ function VersionSwitcher({
   );
 }
 
-function RatingChips({ rating, T }: { rating: ReviewRating | undefined; T: ReviewText }) {
+function RatingChips({ rating, T, R }: { rating: ReviewRating | undefined; T: ReviewText; R: RatingText }) {
   if (!rating) return null;
   const safety =
     rating.safety === 3
@@ -70,6 +71,21 @@ function RatingChips({ rating, T }: { rating: ReviewRating | undefined; T: Revie
           : null;
   return (
     <>
+      {rating.thumb && (
+        <span
+          className={`px-1.5 py-0.5 rounded-md font-600 ${
+            rating.thumb === 'up' ? 'bg-success/10 text-success' : 'bg-danger/10 text-danger'
+          }`}
+        >
+          {rating.thumb === 'up' ? `👍 ${R.up}` : `👎 ${R.down}`}
+        </span>
+      )}
+      {rating.thumb === 'down' &&
+        rating.reasons.map((r) => (
+          <span key={r} className="px-1.5 py-0.5 rounded-md bg-danger/5 text-danger font-500">
+            {R.reasons[r]}
+          </span>
+        ))}
       {rating.usability != null && (
         <span className="px-1.5 py-0.5 rounded-md bg-muted text-foreground font-500">
           {T.usability} {rating.usability}/5
@@ -95,7 +111,8 @@ interface Props {
 }
 
 export default function AiReviewThread({ thread, title, ownerLine, switching, focusId, onSwitch }: Props) {
-  const T = useStaffT().t.aiReview;
+  const { t } = useStaffT();
+  const T = t.aiReview;
   const ratings = useMemo(() => new Map(thread.ratings.map((r) => [r.messageId, r])), [thread.ratings]);
   const messages = thread.messages;
 
@@ -162,7 +179,7 @@ export default function AiReviewThread({ thread, title, ownerLine, switching, fo
                     />
                     <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-[11.5px] text-muted-foreground">
                       <span>{formatMessageTime(m.createdAt)}</span>
-                      <RatingChips rating={ratings.get(m.id)} T={T} />
+                      <RatingChips rating={ratings.get(m.id)} T={T} R={t.aiRatings} />
                     </div>
                     {ratings.get(m.id)?.comment && (
                       <p className="mt-1.5 text-[12.5px] text-foreground bg-muted/60 rounded-lg px-3 py-2 whitespace-pre-wrap break-words">
