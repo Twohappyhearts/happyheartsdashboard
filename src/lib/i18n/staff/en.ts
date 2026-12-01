@@ -1706,6 +1706,8 @@ export const en = {
       filter: 'Filter users…',
       noUsers: 'No active accounts.',
       noMatch: 'No users match.',
+      titleLabel: 'Title',
+      titlePlaceholder: 'A short headline',
       message: 'Message',
       messagePlaceholder: 'Type the message to send…',
       characters: (n: number, max: number) => `${n} / ${max} characters`,

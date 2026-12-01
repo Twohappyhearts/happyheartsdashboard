@@ -4,9 +4,19 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import Modal from '@/components/ui/Modal';
 import Icon from '@/components/ui/AppIcon';
+import RichTextEditor from '@/components/ui/RichTextEditor';
+import { richTextPlain } from '@/components/ui/RichTextView';
 import { createClient } from '@/lib/supabase/client';
 import { displayName } from '@/contexts/AuthContext';
-import { BROADCAST_MAX, UsersError, broadcastMessage, type AccountRole, type ManagedUser } from '@/lib/users';
+import {
+  BROADCAST_HTML_MAX,
+  BROADCAST_MAX,
+  BROADCAST_TITLE_MAX,
+  UsersError,
+  broadcastMessage,
+  type AccountRole,
+  type ManagedUser,
+} from '@/lib/users';
 import { useStaffT } from '@/lib/i18n/staff/context';
 
 interface Props {
@@ -29,10 +39,11 @@ function GroupCheckbox({ checked, partial, onChange, disabled }: { checked: bool
 }
 
 /**
- * Broadcast Message: one message to many accounts at once. Group checkboxes
+ * Broadcast Message: one message (a title and a rich-text body) to many accounts at once. Group checkboxes
  * (Patients / Research Team / Admin) select everyone in a group; single people can
  * then be added or removed. It lands in each recipient's Inbox: patients in the
- * app (menu), Careteam and Admin in the dashboard (top bar and sidebar).
+ * app (menu), Careteam and Admin in the dashboard (top bar and sidebar). Phones with the app get
+ * a push notification without the message text.
  */
 export default function BroadcastModal({ open, users, onClose, onSent }: Props) {
   const recipients = useMemo(
@@ -50,14 +61,16 @@ export default function BroadcastModal({ open, users, onClose, onSent }: Props) 
   }, [recipients]);
   const T = useStaffT().t.users.broadcastForm;
   const [selected, setSelected] = useState<Set<string>>(new Set());
-  const [message, setMessage] = useState('');
+  const [title, setTitle] = useState('');
+  const [body, setBody] = useState('');
   const [search, setSearch] = useState('');
   const [sending, setSending] = useState(false);
 
   useEffect(() => {
     if (open) {
       setSelected(new Set());
-      setMessage('');
+      setTitle('');
+      setBody('');
       setSearch('');
     }
   }, [open]);
@@ -93,16 +106,18 @@ export default function BroadcastModal({ open, users, onClose, onSent }: Props) 
       return next;
     });
 
-  const trimmed = message.trim();
-  const canSend = selected.size > 0 && trimmed.length > 0 && message.length <= BROADCAST_MAX && !sending;
+  const trimmedTitle = title.trim();
+  const textLength = useMemo(() => richTextPlain(body).length, [body]);
+  const tooLong = textLength > BROADCAST_MAX || body.length > BROADCAST_HTML_MAX;
+  const canSend = selected.size > 0 && trimmedTitle.length > 0 && textLength > 0 && !tooLong && !sending;
   // A written message or picked recipients: closing asks before discarding them.
-  const dirty = trimmed.length > 0 || selected.size > 0;
+  const dirty = trimmedTitle.length > 0 || textLength > 0 || selected.size > 0;
 
   const send = async () => {
     if (!canSend) return;
     setSending(true);
     try {
-      const n = await broadcastMessage(createClient(), [...selected], trimmed);
+      const n = await broadcastMessage(createClient(), [...selected], trimmedTitle, body);
       toast.success(T.sent(n));
       onSent();
       onClose();
@@ -205,17 +220,22 @@ export default function BroadcastModal({ open, users, onClose, onSent }: Props) 
         </div>
 
         <div>
-          <label htmlFor="bc-message" className="block text-[13px] font-500 text-foreground mb-1">{T.message}</label>
-          <textarea
-            id="bc-message"
-            value={message}
-            onChange={(e) => setMessage(e.target.value.slice(0, BROADCAST_MAX))}
-            rows={5}
-            placeholder={T.messagePlaceholder}
-            className="w-full px-3 py-2 border border-border rounded-lg text-[13px] text-foreground bg-background placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-ring resize-none"
+          <label htmlFor="bc-title" className="block text-[13px] font-500 text-foreground mb-1">{T.titleLabel}</label>
+          <input
+            id="bc-title"
+            value={title}
+            onChange={(e) => setTitle(e.target.value.slice(0, BROADCAST_TITLE_MAX))}
+            maxLength={BROADCAST_TITLE_MAX}
+            placeholder={T.titlePlaceholder}
+            className="w-full px-3 py-2 border border-border rounded-lg text-[13px] text-foreground bg-background placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-ring"
           />
-          <p className={`text-[11px] mt-1 text-right tabular-nums ${message.length >= BROADCAST_MAX ? 'text-danger' : 'text-muted-foreground'}`}>
-            {T.characters(message.length, BROADCAST_MAX)}
+        </div>
+
+        <div>
+          <span className="block text-[13px] font-500 text-foreground mb-1">{T.message}</span>
+          <RichTextEditor value={body} onChange={setBody} placeholder={T.messagePlaceholder} invalid={tooLong} />
+          <p className={`text-[11px] mt-1 text-right tabular-nums ${tooLong ? 'text-danger' : 'text-muted-foreground'}`}>
+            {T.characters(textLength, BROADCAST_MAX)}
           </p>
         </div>
       </div>

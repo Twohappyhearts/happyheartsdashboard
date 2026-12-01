@@ -3,6 +3,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Icon from '@/components/ui/AppIcon';
 import EmptyState from '@/components/ui/EmptyState';
+import RichTextView from '@/components/ui/RichTextView';
 import { createClient } from '@/lib/supabase/client';
 import { useInbox } from '@/contexts/InboxContext';
 import { INBOX_PAGE, listInbox, markInboxRead, type InboxItem } from '@/lib/inbox';
@@ -123,7 +124,18 @@ export default function InboxClient() {
                     )}
                     <span className="ml-auto text-[12px] text-muted-foreground tabular-nums">{formatSent(m.createdAt, locale)}</span>
                   </div>
-                  <p className="pl-9 text-[13.5px] text-foreground whitespace-pre-wrap break-words leading-relaxed">{m.content}</p>
+                  {m.title || m.bodyHtml ? (
+                    <div className="pl-9">
+                      {m.title && <p className="text-[14px] font-600 text-foreground break-words mb-1">{m.title}</p>}
+                      {m.bodyHtml ? (
+                        <RichTextView html={m.bodyHtml} className="text-[13.5px] leading-relaxed" />
+                      ) : (
+                        <p className="text-[13.5px] text-foreground whitespace-pre-wrap break-words leading-relaxed">{m.content}</p>
+                      )}
+                    </div>
+                  ) : (
+                    <p className="pl-9 text-[13.5px] text-foreground whitespace-pre-wrap break-words leading-relaxed">{m.content}</p>
+                  )}
                 </li>
               );
             })}

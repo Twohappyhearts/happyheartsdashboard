@@ -9,7 +9,7 @@ import { useStaffT } from '@/lib/i18n/staff/context';
 import type { StaffText } from '@/lib/i18n/staff';
 
 /**
- * Rich text editor for session scripts (Prompt 3): bold, italic, underline,
+ * Rich text editor for session scripts (Prompt 3) and broadcasts: bold, italic, underline,
  * strikethrough, text color, bulleted and numbered lists, and links.
  * Stores HTML. Only the formats above are kept — anything else pasted in
  * (headings, scripts, images, styles) is dropped by the editor schema.
@@ -33,7 +33,30 @@ const COLORS: { label: keyof StaffText['editor']['colors']; value: string | null
   { label: 'gray', value: '#6B7280' },
 ];
 
-const SAFE_LINK = /^(https?:\/\/|mailto:|tel:)/i;
+export const SAFE_LINK = /^(https?:\/\/|mailto:|tel:)/i;
+
+/** The formats the editor keeps; RichTextView renders stored HTML with the same set. */
+export function richTextExtensions() {
+  return [
+    StarterKit.configure({
+      heading: false,
+      blockquote: false,
+      code: false,
+      codeBlock: false,
+      horizontalRule: false,
+      link: {
+        openOnClick: false,
+        autolink: true,
+        defaultProtocol: 'https',
+        protocols: ['http', 'https', 'mailto', 'tel'],
+        isAllowedUri: (url) => SAFE_LINK.test(url),
+        HTMLAttributes: { rel: 'noopener noreferrer nofollow', target: '_blank' },
+      },
+    }),
+    TextStyle,
+    Color,
+  ];
+}
 
 /** An empty editor serializes to <p></p>; store that as ''. */
 function normalize(html: string) {
@@ -50,25 +73,7 @@ export default function RichTextEditor({ value, onChange, placeholder, invalid }
 
   const editor = useEditor({
     immediatelyRender: false, // Next.js: render on the client only
-    extensions: [
-      StarterKit.configure({
-        heading: false,
-        blockquote: false,
-        code: false,
-        codeBlock: false,
-        horizontalRule: false,
-        link: {
-          openOnClick: false,
-          autolink: true,
-          defaultProtocol: 'https',
-          protocols: ['http', 'https', 'mailto', 'tel'],
-          isAllowedUri: (url) => SAFE_LINK.test(url),
-          HTMLAttributes: { rel: 'noopener noreferrer nofollow', target: '_blank' },
-        },
-      }),
-      TextStyle,
-      Color,
-    ],
+    extensions: richTextExtensions(),
     content: value || '',
     editorProps: {
       attributes: {

@@ -8,7 +8,11 @@ import type { SupabaseClient } from '@supabase/supabase-js';
  */
 export interface InboxItem {
   id: string;
+  /** Plain text (older broadcasts have only this). */
   content: string;
+  /** Broadcasts with a title and a rich-text body (RichTextEditor HTML). */
+  title: string | null;
+  bodyHtml: string | null;
   createdAt: string;
   /** Sent after this person's read cursor. */
   unread: boolean;
@@ -26,6 +30,8 @@ export async function listInbox(supabase: SupabaseClient, before?: string): Prom
   return ((data ?? []) as Record<string, unknown>[]).map((r) => ({
     id: String(r.id),
     content: String(r.content ?? ''),
+    title: typeof r.title === 'string' && r.title.trim() ? r.title : null,
+    bodyHtml: typeof r.body_html === 'string' && r.body_html.trim() ? r.body_html : null,
     createdAt: String(r.created_at),
     unread: r.unread === true,
     senderName: typeof r.sender_name === 'string' && r.sender_name.trim() ? r.sender_name.trim() : null,

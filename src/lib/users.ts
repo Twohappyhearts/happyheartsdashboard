@@ -136,15 +136,20 @@ export function resetPassword(id: string, password: string) {
   return callApi(`/api/admin/users/${encodeURIComponent(id)}/password`, 'POST', { password });
 }
 
-/** Sends one chat message to each selected active patient; returns how many got it. */
+/**
+ * Sends a broadcast (title + rich-text body from RichTextEditor) to the selected active
+ * accounts' Inboxes; returns how many got it. Their phones get a push notification.
+ */
 export async function broadcastMessage(
   supabase: SupabaseClient,
   userIds: string[],
-  content: string,
+  title: string,
+  bodyHtml: string,
 ): Promise<number> {
   const { data, error } = await supabase.rpc('staff_broadcast', {
     p_user_ids: userIds,
-    p_content: content,
+    p_title: title,
+    p_body_html: bodyHtml,
   });
   if (error) {
     if (error.code === '42501') throw new UsersError(staffText().users.errors.noPermission);
@@ -159,7 +164,10 @@ export async function broadcastMessage(
 export const USERNAME_RE = /^[A-Za-z0-9]{3,20}$/;
 export const NAME_MAX = 100;
 export const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+/** Broadcast body: characters of text (the HTML may be up to BROADCAST_HTML_MAX). */
 export const BROADCAST_MAX = 5000;
+export const BROADCAST_TITLE_MAX = 150;
+export const BROADCAST_HTML_MAX = 20000;
 
 /** Empty is allowed (optional). Accepts spaces, ( ) - . and a leading +. */
 export function phoneProblem(phone: string): string | null {

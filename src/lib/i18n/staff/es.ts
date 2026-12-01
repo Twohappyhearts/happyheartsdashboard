@@ -1685,6 +1685,8 @@ export const es: StaffText = {
       filter: 'Filtrar usuarios…',
       noUsers: 'No hay cuentas activas.',
       noMatch: 'Ningún usuario coincide.',
+      titleLabel: 'Título',
+      titlePlaceholder: 'Un titular breve',
       message: 'Mensaje',
       messagePlaceholder: 'Escriba el mensaje que quiere enviar…',
       characters: (n, max) => `${n} / ${max} caracteres`,
