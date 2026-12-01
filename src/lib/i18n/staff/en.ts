@@ -991,12 +991,15 @@ export const en = {
     up: 'Thumbs up',
     down: 'Thumbs down',
     none: 'No 👍 / 👎',
-    /** Same codes as src/lib/answer-ratings.ts (the app shows them to patients in its own words). */
+    /**
+     * Same codes as src/lib/answer-ratings.ts, and the same words the app shows patients
+     * (app: lib/presentation/ai_chat/ai_rating_strings.dart), so staff read what was picked.
+     */
     reasons: {
-      incorrect: 'Incorrect or out of date',
-      unhelpful: 'Didn’t answer the question',
+      incorrect: 'Wrong or out of date',
+      unhelpful: 'Did not answer my question',
       unclear: 'Hard to understand',
-      not_relevant: 'Not relevant to their situation',
+      not_relevant: 'Not about my situation',
       unsafe: 'Seems unsafe or worrying',
       other: 'Other',
     },

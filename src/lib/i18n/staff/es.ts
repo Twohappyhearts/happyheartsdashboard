@@ -973,10 +973,10 @@ export const es: StaffText = {
     none: 'Sin 👍 / 👎',
     reasons: {
       incorrect: 'Incorrecta o desactualizada',
-      unhelpful: 'No respondió la pregunta',
+      unhelpful: 'No respondió mi pregunta',
       unclear: 'Difícil de entender',
-      not_relevant: 'No corresponde a su situación',
-      unsafe: 'Parece insegura o preocupante',
+      not_relevant: 'No tiene que ver con mi situación',
+      unsafe: 'Parece peligrosa o preocupante',
       other: 'Otro',
     },
     trial: 'Prueba',
