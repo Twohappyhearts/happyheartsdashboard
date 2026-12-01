@@ -7,7 +7,10 @@ import { listAnswerRatings } from '@/lib/server/agent/store';
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
-/** GET /api/agent/conversations/:id/ratings: the caller's trial ratings in this conversation. */
+/**
+ * GET /api/agent/conversations/:id/ratings: the caller's ratings in this conversation, as
+ * { ratings: [{ messageId, thumb, reasons, comment, usability, safety }] }.
+ */
 export async function GET(request: Request, { params }: { params: Promise<{ id: string }> }) {
   try {
     const caller = await requireAgentCaller(request);

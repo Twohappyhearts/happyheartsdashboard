@@ -1,36 +1,28 @@
 import { NextResponse } from 'next/server';
-import { z } from 'zod';
 import { ApiError, jsonError } from '@/lib/server/staff-auth';
 import { requireAgentCaller } from '@/lib/server/agent/auth';
 import { saveAnswerRating } from '@/lib/server/agent/store';
+import { answerRatingBody } from '@/lib/answer-ratings';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
 /**
- * Only the fields present are changed: a score is saved as soon as it is picked (null clears it),
- * and the comment is saved on its own. At least one field must be sent.
- */
-const Body = z
-  .object({
-    messageId: z.uuid(),
-    usability: z.number().int().min(1).max(5).nullable().optional(),
-    safety: z.number().int().min(1).max(3).nullable().optional(),
-    comment: z.string().trim().max(300).optional(),
-  })
-  .refine((b) => b.usability !== undefined || b.safety !== undefined || b.comment !== undefined, {
-    message: 'Nothing to change.',
-  });
-
-/**
- * POST /api/agent/ratings: change the caller's trial rating of one AI answer.
- * Returns { rating } as saved, or { rating: null } when both scores are now empty (the rating
- * was deleted).
+ * POST /api/agent/ratings: change the caller's rating of one AI answer.
+ *
+ * Body: { messageId, thumb?: 'up' | 'down' | null, reasons?: Reason[], comment?: string,
+ *         usability?: 1-5 | null, safety?: 1-3 | null }
+ * Only the fields present change, and at least one must be sent. 👍 also clears the reasons
+ * and the comment; reasons are kept only with 👎 (codes in src/lib/answer-ratings.ts). The
+ * trial scores (usability, safety) are what app build 79 sends; they keep working as before.
+ *
+ * Returns { rating: { messageId, thumb, reasons, comment, usability, safety } } as saved, or
+ * { rating: null } when thumb, usability and safety are all empty (the rating was deleted).
  */
 export async function POST(request: Request) {
   try {
     const caller = await requireAgentCaller(request);
-    const body = Body.safeParse(await request.json().catch(() => null));
+    const body = answerRatingBody.safeParse(await request.json().catch(() => null));
     if (!body.success) throw new ApiError(400, 'Invalid rating.');
     const rating = await saveAnswerRating(caller.admin, caller.userId, body.data);
     return NextResponse.json({ rating });
