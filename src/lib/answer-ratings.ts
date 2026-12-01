@@ -86,8 +86,9 @@ export const cleanReasons = (reasons: readonly unknown[]): AnswerReason[] =>
  * The rating after `change`, or null when it has no thumb and no trial score left (the row is
  * deleted). Rules (shared with the app):
  * - only the fields present change; null clears thumb / usability / safety;
- * - setting 👍 also clears the reasons and the comment;
- * - reasons are kept only while the thumb is 👎.
+ * - reasons are kept only while the thumb is 👎 (setting 👍 or clearing the thumb drops them);
+ * - leaving 👎 (to 👍 or to no thumb) also clears the comment written with it; a trial rating's
+ *   comment stays when 👍 is set on it. A comment sent in the same request is kept.
  */
 export function applyRatingChange(
   before: AnswerRating | null,
@@ -99,14 +100,19 @@ export function applyRatingChange(
   const safety = pick(change.safety, before?.safety ?? null);
   if (thumb == null && usability == null && safety == null) return null;
 
-  let reasons =
-    change.reasons !== undefined ? cleanReasons(change.reasons) : (before?.reasons ?? []);
-  let comment = change.comment !== undefined ? change.comment.trim() : (before?.comment ?? '');
-  if (change.thumb === 'up') {
-    reasons = [];
-    comment = '';
-  }
-  if (thumb !== 'down') reasons = [];
+  const leavingDown = before?.thumb === 'down' && thumb !== 'down';
+  const reasons =
+    thumb !== 'down'
+      ? []
+      : change.reasons !== undefined
+        ? cleanReasons(change.reasons)
+        : (before?.reasons ?? []);
+  const comment =
+    change.comment !== undefined
+      ? change.comment.trim()
+      : leavingDown
+        ? ''
+        : (before?.comment ?? '');
   return { messageId: change.messageId, thumb, reasons, comment, usability, safety };
 }
 

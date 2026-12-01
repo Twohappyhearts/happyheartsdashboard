@@ -18,6 +18,7 @@ import {
   ALERT_KINDS,
   AlertError,
   aiAlertHref,
+  currentThumb,
   getAlert,
   isAlertKind,
   listAlerts,
@@ -80,14 +81,29 @@ function ratingLine(a: AssistanceAlert): string | null {
   return T.ratingLine(ai.usability, ai.safety, ai.level ? T.levels[ai.level] : '', score);
 }
 
-/** "👎 Thumbs down · Incorrect or out of date, Hard to understand" for a 👎 alert. */
-function thumbLine(a: AssistanceAlert): string | null {
+/**
+ * The 👎 of a low-rating alert as the rating is now: "👎 Thumbs down · Incorrect or out of date,
+ * Hard to understand", or a note when the patient has since changed or removed it. The alert
+ * itself stays until staff resolve it.
+ */
+function thumbLine(a: AssistanceAlert): { text: string; changed: boolean } | null {
   const ai = a.ai;
-  if (a.kind !== 'ai_low_rating' || ai?.thumb !== 'down') return null;
-  const t = staffText();
-  const reasons = ai.reasons.map((r) => t.aiRatings.reasons[r]).join(', ');
-  return reasons ? `${t.alerts.thumbDown} · ${reasons}` : t.alerts.thumbDown;
+  if (a.kind !== 'ai_low_rating' || !ai) return null;
+  const T = staffText();
+  const { thumb, reasons } = currentThumb(ai);
+  if (thumb === 'down') {
+    const names = reasons.map((r) => T.aiRatings.reasons[r]).join(', ');
+    return { text: names ? `${T.alerts.thumbDown} · ${names}` : T.alerts.thumbDown, changed: false };
+  }
+  if (ai.thumb !== 'down' || ai.current === undefined) return null;
+  const text =
+    ai.current === null ? T.alerts.ratingRemoved : thumb === 'up' ? T.alerts.thumbNowUp : T.alerts.thumbTakenBack;
+  return { text, changed: true };
 }
+
+/** The comment to show: the rating's current one when it was read, else the stored one. */
+const alertComment = (a: AssistanceAlert): string | null =>
+  !a.ai ? null : a.ai.current === undefined ? a.ai.comment : a.ai.current?.comment || null;
 
 export default function AlertsClient() {
   const supabase = useMemo(() => createClient(), []);
@@ -528,7 +544,13 @@ export default function AlertsClient() {
                         {a.kind !== 'assistance' && (
                           <div className="flex flex-wrap items-center gap-2 mb-1.5">
                             <KindBadge kind={a.kind} />
-                            {thumbLine(a) && <span className="text-[11.5px] font-600 text-danger">{thumbLine(a)}</span>}
+                            {thumbLine(a) && (
+                              <span
+                                className={`text-[11.5px] font-600 ${thumbLine(a)!.changed ? 'text-muted-foreground' : 'text-danger'}`}
+                              >
+                                {thumbLine(a)!.text}
+                              </span>
+                            )}
                             {ratingLine(a) && <span className="text-[11.5px] text-secondary-foreground">{ratingLine(a)}</span>}
                           </div>
                         )}
@@ -539,8 +561,8 @@ export default function AlertsClient() {
                         >
                           {a.message}
                         </p>
-                        {a.ai?.comment && (
-                          <p className="text-[12px] text-secondary-foreground italic mt-1 line-clamp-2">“{a.ai.comment}”</p>
+                        {alertComment(a) && (
+                          <p className="text-[12px] text-secondary-foreground italic mt-1 line-clamp-2">“{alertComment(a)}”</p>
                         )}
                         <div className="flex items-center gap-3 mt-1">
                           {long && (
@@ -766,14 +788,17 @@ export default function AlertsClient() {
 
             {selected.kind !== 'assistance' && (
               <div className="space-y-2">
-                {selected.ai?.thumb === 'down' && selected.kind === 'ai_low_rating' && (
+                {thumbLine(selected)?.changed && (
+                  <p className="text-[13px] text-muted-foreground">{thumbLine(selected)!.text}</p>
+                )}
+                {currentThumb(selected.ai).thumb === 'down' && selected.kind === 'ai_low_rating' && (
                   <div>
                     <p className="text-[13px] font-600 text-danger">{T.thumbDown}</p>
-                    {selected.ai.reasons.length > 0 && (
+                    {currentThumb(selected.ai).reasons.length > 0 && (
                       <div className="mt-2">
                         <p className="text-[11px] font-600 text-muted-foreground uppercase tracking-wider mb-1">{T.aiReasons}</p>
                         <div className="flex flex-wrap gap-1.5">
-                          {selected.ai.reasons.map((r) => (
+                          {currentThumb(selected.ai).reasons.map((r) => (
                             <span key={r} className="px-2 py-0.5 rounded-md bg-danger/10 text-danger text-[12px] font-600">
                               {t.aiRatings.reasons[r]}
                             </span>
@@ -784,10 +809,10 @@ export default function AlertsClient() {
                   </div>
                 )}
                 {ratingLine(selected) && <p className="text-[13px] text-foreground">{ratingLine(selected)}</p>}
-                {selected.ai?.comment && (
+                {alertComment(selected) && (
                   <div>
                     <p className="text-[11px] font-600 text-muted-foreground uppercase tracking-wider mb-1">{T.aiComment}</p>
-                    <p className="text-[13px] text-foreground whitespace-pre-wrap break-words">{selected.ai.comment}</p>
+                    <p className="text-[13px] text-foreground whitespace-pre-wrap break-words">{alertComment(selected)}</p>
                   </div>
                 )}
                 {aiAlertHref(selected.ai) && (

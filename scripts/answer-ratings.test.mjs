@@ -82,11 +82,24 @@ test('reasons and comment sent after the thumb down', () => {
   assert.deepEqual(withComment, { ...empty, thumb: 'down', reasons: ['other'], comment: 'wrong dose' });
 });
 
-test('switching to thumb up clears reasons and comment', () => {
+test('leaving thumb down for thumb up clears its reasons and comment', () => {
   const down = { ...empty, thumb: 'down', reasons: ['unsafe'], comment: 'scary' };
   assert.deepEqual(applyRatingChange(down, { messageId: ID, thumb: 'up' }), { ...empty, thumb: 'up' });
-  // Also when the same request carries a comment.
-  assert.deepEqual(applyRatingChange(down, { messageId: ID, thumb: 'up', comment: 'fine' }), { ...empty, thumb: 'up' });
+  // A comment sent in the same request is kept.
+  assert.deepEqual(applyRatingChange(down, { messageId: ID, thumb: 'up', comment: 'fine now' }), {
+    ...empty,
+    thumb: 'up',
+    comment: 'fine now',
+  });
+});
+
+test('thumb up on a trial rating keeps the trial comment', () => {
+  const trial = { ...empty, usability: 2, safety: 2, comment: 'too long' };
+  assert.deepEqual(applyRatingChange(trial, { messageId: ID, thumb: 'up' }), { ...trial, thumb: 'up' });
+  // Thumb up again, then cleared: the trial comment is still there.
+  const up = applyRatingChange(trial, { messageId: ID, thumb: 'up' });
+  assert.deepEqual(applyRatingChange(up, { messageId: ID, thumb: 'up' }), { ...trial, thumb: 'up' });
+  assert.deepEqual(applyRatingChange(up, { messageId: ID, thumb: null }), trial);
 });
 
 test('reasons are not kept without a thumb down', () => {
@@ -101,11 +114,10 @@ test('clearing the thumb deletes a thumb-only rating', () => {
   assert.equal(applyRatingChange(down, { messageId: ID, thumb: null }), null);
 });
 
-test('clearing the thumb keeps the trial scores and their comment', () => {
+test('clearing a thumb down keeps the trial scores, drops its reasons and comment', () => {
   const both = { ...empty, thumb: 'down', reasons: ['unclear'], comment: 'hm', usability: 2, safety: 3 };
   assert.deepEqual(applyRatingChange(both, { messageId: ID, thumb: null }), {
     ...empty,
-    comment: 'hm',
     usability: 2,
     safety: 3,
   });

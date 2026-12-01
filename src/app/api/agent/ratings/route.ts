@@ -12,9 +12,10 @@ export const dynamic = 'force-dynamic';
  *
  * Body: { messageId, thumb?: 'up' | 'down' | null, reasons?: Reason[], comment?: string,
  *         usability?: 1-5 | null, safety?: 1-3 | null }
- * Only the fields present change, and at least one must be sent. 👍 also clears the reasons
- * and the comment; reasons are kept only with 👎 (codes in src/lib/answer-ratings.ts). The
- * trial scores (usability, safety) are what app build 79 sends; they keep working as before.
+ * Only the fields present change, and at least one must be sent. Reasons are kept only with 👎
+ * (codes in src/lib/answer-ratings.ts); leaving 👎 (for 👍 or no thumb) also clears the comment
+ * written with it, while a trial rating's comment stays. The trial scores (usability, safety)
+ * are what app build 79 sends; they keep working as before.
  *
  * Returns { rating: { messageId, thumb, reasons, comment, usability, safety } } as saved, or
  * { rating: null } when thumb, usability and safety are all empty (the rating was deleted).

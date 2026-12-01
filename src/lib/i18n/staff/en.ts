@@ -1362,6 +1362,10 @@ export const en = {
     aiComment: 'Comment',
     thumbDown: '👎 Thumbs down',
     aiReasons: 'Reasons',
+    /** A 👎 alert whose rating the patient changed afterwards (the alert stays until resolved). */
+    thumbNowUp: 'The patient has since changed this 👎 to 👍.',
+    thumbTakenBack: 'The patient has since taken back this 👎.',
+    ratingRemoved: 'The patient has since removed this rating.',
     searchPlaceholder: 'Search by name or username',
     from: 'From',
     to: 'To',

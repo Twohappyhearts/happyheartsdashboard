@@ -9,7 +9,10 @@
 --    (👍/👎, 👍 rate, reasons). Return types change, so those functions are dropped and created
 --    again (same grants: service role only).
 -- 3. Alerts: a 👎 raises the same alert as a Low / Very Low trial rating (kind ai_low_rating,
---    still one per answer), with the reasons and the comment in details.
+--    still one per answer). The app sends 👎 first and the reasons later, so the reasons are
+--    not copied into the alert: the Alerts page reads the rating as it is now
+--    (staff_alert_ratings). Alerts are not closed automatically when the 👎 is taken back;
+--    staff resolve them, as with every alert.
 -- 4. ai_low_rating alerts are no longer emailed (Bo, 2026-11-30): they only appear on the
 --    dashboard's Alerts page. Emails queued for them and not sent yet are cancelled. Patient
 --    messages, assistance requests and AI 911/988 alerts are emailed as before.
@@ -524,8 +527,10 @@ grant execute on function public.staff_ai_rated_answer_facets(timestamptz, text,
 
 -- 3. Alert on a 👎 or a low trial rating ------------------------------------------------
 -- A patient's rating with usability + safety <= 4 (Very Low or Low, as before) or thumb =
--- down. One alert per answer (unique kind + source_id): later changes to the rating (reasons,
--- comment, scores) refresh its details; they never add a second alert.
+-- down. One alert per answer (unique kind + source_id): later changes while it is still low or
+-- 👎 refresh its details (as before); they never add a second alert. details.thumb is the
+-- thumb that raised or last refreshed it. The reasons are not stored here: they usually come
+-- after the 👎, so the Alerts page reads them from the rating (staff_alert_ratings below).
 create or replace function public.agent_answer_ratings_alert_low()
 returns trigger
 language plpgsql
@@ -558,7 +563,6 @@ begin
             'conversation_id', NEW.conversation_id,
             'message_id', NEW.message_id,
             'thumb', NEW.thumb,
-            'reasons', to_jsonb(coalesce(NEW.reasons, '{}'::text[])),
             'usability', NEW.usability,
             'safety', NEW.safety,
             'score', NEW.usability + NEW.safety,
@@ -577,13 +581,44 @@ revoke all on function public.agent_answer_ratings_alert_low() from public, anon
 
 drop trigger if exists trg_agent_answer_ratings_alert_low on public.agent_answer_ratings;
 create trigger trg_agent_answer_ratings_alert_low
-    after insert or update of usability, safety, comment, thumb, reasons on public.agent_answer_ratings
+    after insert or update of usability, safety, comment, thumb on public.agent_answer_ratings
     for each row execute function public.agent_answer_ratings_alert_low();
 
 comment on column public.assistance_requests.kind is
     'assistance (from the app) | ai_emergency (answer said 911/988) | ai_low_rating (thumb down, or usability+safety <= 4)';
 comment on column public.assistance_requests.details is
-    'AI alerts: conversation_id, message_id; ai_low_rating also thumb, reasons, usability, safety, score, level, comment.';
+    'AI alerts: conversation_id, message_id; ai_low_rating also thumb, usability, safety, score, level, comment (as last raised; the current rating: staff_alert_ratings).';
+
+-- The ratings behind ai_low_rating alerts as they are now (Alerts page): thumb, reasons,
+-- trial scores and comment. No row = the patient has since removed the rating. Active
+-- Careteam/Admin only, and only for answers that have an ai_low_rating alert (staff already
+-- see those alerts).
+create or replace function public.staff_alert_ratings(p_message_ids uuid[])
+returns table (
+    message_id uuid,
+    thumb      text,
+    reasons    text[],
+    usability  smallint,
+    safety     smallint,
+    comment    text
+)
+language sql
+stable
+security definer
+set search_path = public, pg_temp
+as $$
+    select r.message_id, r.thumb, r.reasons, r.usability, r.safety, nullif(btrim(r.comment), '')
+    from public.agent_answer_ratings r
+    where public.is_active_staff()
+      and r.message_id = any(p_message_ids)
+      and exists (
+          select 1 from public.assistance_requests a
+          where a.kind = 'ai_low_rating' and a.source_id = r.message_id
+      )
+    limit 1000;
+$$;
+revoke all on function public.staff_alert_ratings(uuid[]) from public, anon;
+grant execute on function public.staff_alert_ratings(uuid[]) to authenticated;
 
 -- 4. No emails for ai_low_rating ----------------------------------------------------------
 -- New alerts: every kind but ai_low_rating is emailed (patient messages have their own trigger).
